@@ -1,0 +1,142 @@
+//! What kind of incident is being described.
+
+use regex::Regex;
+use sm_core::{Priority, Service};
+use std::sync::LazyLock;
+
+pub struct Kind {
+    pub name: &'static str,
+    pub category: &'static str,
+    pub priority: Priority,
+    pub service: Service,
+}
+
+use Priority::{P1, P2, P3, P4};
+use Service::{Ems, Fire, Other, Police, PublicWorks};
+
+type Row = (&'static str, &'static str, &'static str, Priority, Service);
+/// Pattern, name, category, usual priority, usual service. The first that matches wins, so specific ones come first.
+#[rustfmt::skip]
+const TABLE: &[Row] = &[
+    (r"officer (?:down|shot|needs (?:help|assistance))|signal (?:13|thirteen)|10-?13\b|assist (?:the )?officer", "Officer needs help", "violence", P1, Police),
+    (r"active (?:shooter|assailant)|mass (?:casualty|shooting)", "Active shooter", "weapon", P1, Police),
+    (r"cardiac arrest|cpr (?:in progress|instructions)|not breathing|no pulse|pulseless|working code|doa\b", "Cardiac arrest", "medical", P1, Ems),
+    (r"chok(?:ing|ed)", "Choking", "medical", P1, Ems),
+    (r"gunshot (?:wound|victim)|\bshooting\b|person shot|subject shot|been shot|(?:man|woman|male|female|victim|juvenile|teen) shot|\bgsw\b", "Shooting", "weapon", P1, Police),
+    (r"shots? (?:fired|heard)|sounds? of (?:gun ?)?shots|sound of gunfire|gunfire|shotspotter", "Shots fired", "weapon", P1, Police),
+    (r"stabbing|stab wound|been stabbed", "Stabbing", "weapon", P1, Police),
+    (r"drowning|water rescue|person in the water|swift ?water|(?:kayak|canoe|boat)(?:er|ers|s)? (?:is |has )?(?:overturned|capsized|in distress|flipped)|(?:overturned|capsized) (?:kayak|canoe|boat)", "Water rescue", "rescue", P1, Fire),
+    (r"(?:person|persons|people|someone|occupants?) (?:are |is )?(?:trapped|pinned)|entrapment|\bpinned\b", "Rescue, person trapped", "rescue", P1, Fire),
+    (r"(?:working|box alarm for|report of a)? ?(?:structure|house|building|apartment|townhouse|dwelling|basement|kitchen|commercial|residential|high ?rise|attic|roof|garage) (?:is )?(?:on )?fire(?! alarm)|(?:fire|smoke) in (?:the|a) (?:building|house|apartment|structure|basement|dwelling|kitchen)|smoke (?:and|or) (?:fire|flames) showing|working fire|(?:stove|oven|electrical|chimney|appliance|dryer|laundry|deck|porch) fire", "Structure fire", "fire", P1, Fire),
+    (r"stuck in (?:an |the )?elevator|elevator (?:rescue|entrapment)|occupied elevator", "Elevator rescue", "rescue", P3, Fire),
+    (r"(?:vehicle|car|auto|truck|bus) (?:is )?(?:on )?fire(?! (?:department|station|engine))", "Vehicle fire", "fire", P2, Fire),
+    (r"(?:brush|grass|woods|mulch|wild|tree|outside|trash|dumpster|rubbish) ?fire|fire in the woods", "Outside fire", "fire", P3, Fire),
+    (r"gas (?:leak|odor|main|line)|odor of (?:natural )?gas|smell of gas|natural gas", "Gas leak", "hazmat", P2, Fire),
+    (r"carbon monoxide|\bco (?:alarm|detector)", "Carbon monoxide alarm", "hazmat", P2, Fire),
+    (r"hazmat|hazardous material|chemical spill|fuel spill", "Hazmat", "hazmat", P2, Fire),
+    (r"(?:automatic |commercial |residential )?fire alarm|smoke (?:alarm|detector)|alarm bells|water ?flow alarm|alarm sounding|pull station", "Fire alarm", "alarm", P3, Fire),
+    (r"wires? (?:down|arcing|burning)|power ?lines? down|transformer|arcing", "Wires down", "utility", P3, Fire),
+    (r"odor of smoke|smell of smoke|smoke (?:condition|investigation|in the area)|haze of smoke", "Smoke investigation", "fire", P2, Fire),
+    (r"rollover|overturned (?:vehicle|car)|(?:collision|crash|accident|mvc|mva|pdc|pic)s? with (?:injur(?:y|ies)|entrapment)|personal injury (?:collision|accident|crash)|injury (?:collision|crash|accident)|pedestrian (?:struck|hit)|struck by (?:a )?(?:vehicle|car)|(?:motorcycle|bicycle|auto) (?:accident|crash|collision|versus)|(?:auto|vehicle|car) (?:vs|versus) ped(?:estrian)?", "Crash with injuries", "crash", P2, Fire),
+    (r"hit and run|hit-and-run", "Hit and run", "crash", P3, Police),
+    (r"(?:vehicle|traffic|motor vehicle|car|auto|property damage) (?:collision|crash|accident)|collision|fender bender|\bmv[ac]\b|\bcrash\b|\baccident\b|10-?50\b|(?:trailer|car|truck|vehicle|suv|van|bus) (?:versus|vs) (?:car|truck|vehicle|suv|van|bus|pole|tree)", "Crash", "crash", P3, Police),
+    (r"overdose|\bnarcan\b|unresponsive|unconscious|passed out|not responsive", "Unconscious person", "medical", P1, Ems),
+    (r"(?:decreased?|altered) (?:loc\b|velocity\b|illicit\b|llc\b|(?:level of )?consciousness|mental status)", "Decreased consciousness", "medical", P2, Ems),
+    (r"trouble breathing|difficulty breathing|shortness of breath|breathing (?:problem|difficult)|respiratory distress|asthma|\bsob\b", "Trouble breathing", "medical", P2, Ems),
+    (r"chest pains?|\bchest ?bane\b|heart attack|cardiac (?:problem|event)|\bstemi\b|heart (?:problem|palpitations)", "Chest pain", "medical", P2, Ems),
+    (r"\bstroke\b|\bcva\b|slurred speech|facial droop", "Stroke", "medical", P2, Ems),
+    (r"seizures?|seizing|convulsion", "Seizure", "medical", P2, Ems),
+    (r"allergic reaction|anaphyla", "Allergic reaction", "medical", P2, Ems),
+    (r"diabetic|low blood sugar|hypoglyc", "Diabetic problem", "medical", P2, Ems),
+    (r"childbirth|in labor|imminent (?:birth|delivery)|pregnan|contractions", "Pregnancy", "medical", P2, Ems),
+    (r"hemorrhag|(?:heavy|severe|uncontrolled|active) bleeding|bleeding|laceration", "Bleeding", "medical", P2, Ems),
+    (r"(?:suicidal|attempted suicide|suicide attempt|threatening suicide|jumper)", "Suicidal person", "welfare", P2, Police),
+    (r"has fallen|fallen (?:person|patient|subject)|fall (?:victim|with injury|injury)|\bfell\b|a fall\b|for the fall|lift assist|ground[- ]level fall|\bfall from|\bfall[,.]", "Fall", "medical", P3, Ems),
+    (r"assault in progress|aggravated assault|armed (?:subject|person|man|suspect)|(?:man|person|subject|suspect|male) with a (?:gun|knife|weapon|handgun|firearm)|brandish|at gunpoint|(?:has|had|with|holding|waving|pulled) (?:a |the )?(?:gun|knife|handgun|firearm|machete)\b", "Person with a weapon", "weapon", P1, Police),
+    (r"carjack", "Carjacking", "violence", P1, Police),
+    (r"(?:armed |strong[- ]arm(?:ed)? |commercial |bank )?robbery|hold ?up|been robbed", "Robbery", "violence", P1, Police),
+    (r"home invasion|(?:burglary|break ?in|breaking and entering|b and e) (?:is )?in progress", "Burglary in progress", "theft", P1, Police),
+    (r"(?:burglar|burglary|intrusion|panic|hold ?up|residential|commercial|business|silent|audible|bank) alarm|alarm (?:company|drop)", "Burglar alarm", "alarm", P3, Police),
+    (r"burglary|break ?in\b|breaking and entering|broken into", "Burglary", "theft", P3, Police),
+    (r"domestic (?:violence|disturbance|dispute|in progress|assault)|\bdomestic\b", "Domestic", "violence", P2, Police),
+    (r"\bfight(?:ing)?\b|\bbrawl\b|\baffray\b", "Fight", "violence", P2, Police),
+    (r"\bassault(?:ed)?\b|\bbattery\b", "Assault", "violence", P2, Police),
+    (r"(?:vehicle|foot|car|in) pursuit|\bpursuit\b|chasing|running (?:north|south|east|west)bound|foot bail|took off running|vehicle fail(?:ed|ing) to (?:stop|yield)|\bbailed out\b", "Pursuit", "pursuit", P1, Police),
+    (r"stolen (?:vehicle|auto|car|tag)|auto theft|theft of (?:a )?(?:vehicle|auto)", "Stolen vehicle", "theft", P3, Police),
+    (r"shoplift(?:er|ing)?|\btheft\b|larceny|\bstole\b|stealing|package thief", "Theft", "theft", P4, Police),
+    (r"missing (?:person|child|juvenile|adult|male|female)|runaway|amber alert|silver alert|walked away from", "Missing person", "missing", P2, Police),
+    (r"(?:welfare|wellness|well-?being) check|check (?:on )?(?:the )?welfare|check the welfare", "Welfare check", "welfare", P3, Police),
+    (r"mental (?:health|subject|patient)|emotionally disturbed|\bedp\b|psychiatric|behavioral emergency|\bpsych\b", "Mental health call", "welfare", P3, Police),
+    (r"suspicious (?:person|vehicle|subject|male|female|activity|package|situation|car|man)|prowler", "Suspicious person or vehicle", "suspicious", P3, Police),
+    (r"trespass", "Trespassing", "disturbance", P4, Police),
+    (r"vandalism|destruction of property|malicious", "Vandalism", "disturbance", P4, Police),
+    (r"noise (?:complaint|disturbance)|loud (?:music|party)|disorderly|disturbance|unwanted (?:guest|person|subject)|refusing to leave|panhandl", "Disturbance", "disturbance", P3, Police),
+    (r"disabled (?:vehicle|motorist)|road (?:hazard|obstruction)|debris in the road|traffic (?:hazard|control|light|signal)|tree (?:down|blocking|in the road)|abandoned vehicle|stranded motorist", "Traffic hazard", "traffic", P4, Police),
+    (r"traffic stop|vehicle stop|pulling (?:one )?over|out with (?:a )?(?:vehicle|traffic)", "Traffic stop", "traffic", P4, Police),
+    (r"drunk driver|\bdui\b|\bdwi\b|impaired driver|reckless driver|driving under", "Impaired driver", "traffic", P3, Police),
+    (r"(?:dog|animal) bite|bitten by|loose (?:dog|animal)|dogs? (?:is |are )?(?:running )?loose|animal (?:complaint|control|cruelty)|injured deer|aggressive dog", "Animal call", "animal", P4, Police),
+    (r"water main|flooding|burst pipe|broken pipe|water leak", "Water leak or flooding", "utility", P3, PublicWorks),
+    (r"\bsigper\b|\binterperson\b|sick (?:person|subject|male|female)|\bvomiting\b|\bfever\b|general (?:illness|weakness)|abdominal pain|back pain|\bdizz|\bnausea|\bfainting|syncop|altered mental|high blood pressure|\bpain\b|injured (?:person|subject|male|female)|\binjury\b|medical (?:emergency|call|alarm|assist)|ill person|\bambulance (?:needed|requested)", "Sick or injured person", "medical", P3, Ems),
+    (r"explosion|bomb threat|suspicious device", "Explosion or bomb threat", "hazmat", P1, Fire),
+    (r"investigate|\binvestigation\b|public service|service call|\blockout\b|locked (?:in|out)", "Service call", "other", P4, Other),
+];
+
+static KINDS: LazyLock<Vec<(Regex, &'static Row)>> = LazyLock::new(|| {
+    // `regex` has no look-ahead; the few exclusions written as (?!...) are applied by `excluded`.
+    TABLE.iter().map(|r| (Regex::new(&format!("(?i)(?:{})", AHEAD.replace_all(r.0, ""))).expect("type pattern"), r)).collect()
+});
+static AHEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\?!(?:[^()]|\([^()]*\))*\)").expect("regex"));
+static NOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no|not|negative|without|denies|denied|unfounded|false|wasn'?t|isn'?t|nothing|no signs? of|no evidence of)(?: \w+)?\s+(?:a |any |the )?$").expect("regex"));
+
+fn excluded(name: &str, after: &str) -> bool {
+    let after = after.trim_start().to_lowercase();
+    match name {
+        "Structure fire" => after.starts_with("alarm"),
+        "Vehicle fire" => ["department", "station", "engine"].iter().any(|w| after.starts_with(w)),
+        _ => false,
+    }
+}
+
+/// Every kind described, in the order the table ranks them. Denied ones ("no fire") are left out.
+pub fn find(text: &str) -> Vec<Kind> {
+    let mut out: Vec<Kind> = vec![];
+    for (re, (_, name, category, priority, service)) in KINDS.iter() {
+        let hit = re.find_iter(text).find(|m| !NOT.is_match(&text[..m.start()]) && !excluded(name, &text[m.end()..]));
+        if hit.is_some() {
+            out.push(Kind { name, category, priority: *priority, service: *service });
+        }
+    }
+    out
+}
+
+/// Words that describe incidents and so never belong to a street name read without its type.
+pub fn is_word(w: &str) -> bool {
+    matches!(w, "chest" | "pain" | "fall" | "sick" | "injured" | "unconscious" | "trouble" | "breathing" | "structure" | "house" | "vehicle" | "alarm" | "assault" | "domestic" | "burglary" | "robbery" | "theft" | "suspicious" | "welfare" | "disturbance"
+        | "cardiac" | "stroke" | "seizure" | "gas" | "smoke" | "collision" | "person" | "subject" | "caller" | "patient" | "apartment" | "suite" | "engine" | "medic" | "ambulance" | "truck" | "ladder" | "battalion" | "rescue" | "squad" | "tower" | "charlie" | "delta" | "echo" | "bravo" | "alpha"
+        | "priority" | "channel" | "tac" | "talkgroup" | "box" | "station" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" | "hundred" | "copy" | "received" | "roger" | "okay" | "yes" | "negative" | "affirmative" | "there" | "they" | "what" | "when" | "you" | "will" | "have" | "has" | "had" | "can" | "please" | "hello" | "unit" | "units" | "command" | "hours" | "time")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn first(s: &str) -> &'static str {
+        find(s).first().map_or("", |k| k.name)
+    }
+
+    #[test]
+    fn kinds() {
+        for (said, want) in [
+            ("for the house fire", "Structure fire"), ("automatic fire alarm, commercial building fire alarm", "Fire alarm"), ("chest pain, 54 year old", "Chest pain"),
+            ("there's no fire, chest pain", "Chest pain"), ("negative weapons seen", ""), ("personal injury collision with entrapment", "Rescue, person trapped"), ("collision, no injuries", "Crash"),
+            ("male with a gun", "Person with a weapon"), ("check the welfare", "Welfare check"), ("smoke in the building", "Structure fire"), ("vehicle on fire", "Vehicle fire"), ("subject fell down the stairs", "Fall"),
+            ("the residential burglar alarm", "Burglar alarm"), ("test one two", ""),
+        ] {
+            assert_eq!(first(said), want, "{said}");
+        }
+    }
+
+    #[test]
+    fn every_row_uses_a_known_category() {
+        assert!(TABLE.iter().all(|r| sm_core::CATEGORIES.contains(&r.2)));
+    }
+}

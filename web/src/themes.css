@@ -1,0 +1,163 @@
+/* A theme is only a set of values, so a preview can wear one theme inside a page wearing another.
+   lib/themes.test.ts reads this file and checks every text colour against every surface it is used on. */
+[data-theme] {
+  --font: 'Barlow', system-ui, sans-serif;
+  --font-sign: 'Barlow Condensed', 'Barlow', sans-serif;
+  --font-mono: 'B612 Mono', ui-monospace, monospace;
+  --sign-case: none;
+  --sign-space: 0.005em;
+  --r: 3px;
+  --r-lg: 6px;
+  --bw: 1px;
+  --page-image: none;
+  --btn-bg: transparent;
+  --btn-shadow: none;
+  --btn-down: none;
+  --card-shadow: none;
+  --well-shadow: none;
+  --h1-bg: none;
+  --h1-ink: var(--ink);
+  --h1-pad: 0;
+  --nav-bg: var(--panel);
+  --nav-ink: var(--ink-2);
+  --nav-on: var(--ground);
+  --nav-on-ink: var(--ink);
+  --lcd-shadow: inset 0 3px 6px #0003;
+  --focus: var(--link);
+  --shadow: 0 10px 30px #0008;
+  font-family: var(--font);
+}
+
+/* Night desk: a dispatcher's desk after dark, one amber display lit. */
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ground: #171b1e; --panel: #1f2529; --raised: #293136; --well: #111416; --line: #353f45; --line-strong: #6d7b83;
+  --ink: #ecefe9; --ink-2: #b3bdbd; --ink-3: #9caaad; --link: #8ec5ff; --live: #f5a524; --on-live: #1d1400; --action: #ecefe9; --on-action: #171b1e;
+  --police: #7db4ff; --fire: #ff8a5c; --ems: #4fd0b5; --works: #cdbb5e; --other: #b3bdbd;
+  --p1: #dc2b2f; --on-p1: #ffffff; --p2: #f2cc3d; --on-p2: #221b00; --good: #72cf87; --bad: #ff8b85; --bad-bg: #3a2022; --warn-bg: #352c15;
+  --lcd: #f0a22b; --lcd-2: #dc8e18; --lcd-ink: #1f1300; --lcd-dim: #1f13002e;
+  --s0: #ecefe9; --s1: #f2b872; --s2: #9cc3f5; --s3: #b7dd8f; --s4: #e3a6d8;
+  --m-land: #1b2125; --m-water: #12181d; --m-green: #1f2a28; --m-build: #232b30; --m-road: #323c42; --m-main: #414d54; --m-motor: #56646c; --m-line: #5c6a72; --m-text: #c3cccb; --m-text-2: #9aa7ab;
+}
+
+/* County atlas: a printed road atlas by day. */
+[data-theme='light'] {
+  color-scheme: light;
+  --ground: #e9ece6; --panel: #f8f9f5; --raised: #ffffff; --well: #dde2da; --line: #c9d0c7; --line-strong: #6f7d7a;
+  --ink: #16262e; --ink-2: #41535a; --ink-3: #4f6065; --link: #0a5a94; --live: #934f00; --on-live: #ffffff; --action: #16364a; --on-action: #ffffff;
+  --police: #1b5fb8; --fire: #a83708; --ems: #006a57; --works: #665400; --other: #4c5c62;
+  --p1: #c0181c; --on-p1: #ffffff; --p2: #f0c41c; --on-p2: #221b00; --good: #1d6f33; --bad: #b3191f; --bad-bg: #fbe3e0; --warn-bg: #faeec4;
+  --lcd: #b9c6a4; --lcd-2: #a7b692; --lcd-ink: #15200f; --lcd-dim: #15200f26;
+  --s0: #2c3e46; --s1: #8a4b00; --s2: #1b5a9c; --s3: #3f6a12; --s4: #8a2c78;
+  --m-land: #e2e6de; --m-water: #b9cad2; --m-green: #d3dfcb; --m-build: #d6dad2; --m-road: #ffffff; --m-main: #ffffff; --m-motor: #fff3c4; --m-line: #8b9896; --m-text: #22343c; --m-text-2: #51636a;
+  --shadow: 0 8px 24px #16262e2e;
+}
+
+/* High contrast: black, white and yellow, thick edges, nothing subtle. */
+[data-theme='contrast'] {
+  color-scheme: dark;
+  --ground: #000000; --panel: #000000; --raised: #1a1a1a; --well: #000000; --line: #a8a8a8; --line-strong: #ffffff;
+  --ink: #ffffff; --ink-2: #f0f0f0; --ink-3: #dcdcdc; --link: #ffee32; --live: #ffee32; --on-live: #000000; --action: #ffee32; --on-action: #000000;
+  --police: #8fc7ff; --fire: #ffab7a; --ems: #5cf2d0; --works: #ffe270; --other: #ffffff;
+  --p1: #ffffff; --on-p1: #b00000; --p2: #ffee32; --on-p2: #000000; --good: #7dff9a; --bad: #ffa9a3; --bad-bg: #3d0000; --warn-bg: #332d00;
+  --lcd: #ffee32; --lcd-2: #ffee32; --lcd-ink: #000000; --lcd-dim: #00000066;
+  --s0: #ffffff; --s1: #ffd08a; --s2: #a8d4ff; --s3: #c8ff9a; --s4: #ffb8f2;
+  --m-land: #000000; --m-water: #10243a; --m-green: #0d1a0d; --m-build: #1c1c1c; --m-road: #6a6a6a; --m-main: #a8a8a8; --m-motor: #ffffff; --m-line: #ffee32; --m-text: #ffffff; --m-text-2: #f0f0f0;
+  --bw: 2px; --r: 0px; --r-lg: 0px; --font-sign: 'Barlow', system-ui, sans-serif; --focus: #ffee32; --nav-on: #ffee32; --nav-on-ink: #000000; --lcd-shadow: none; --shadow: 0 0 0 2px #ffffff;
+}
+
+/* True black: pixels off on an OLED phone. No boxes, soft corners, system type. */
+[data-theme='oled'] {
+  color-scheme: dark;
+  --ground: #000000; --panel: #0b0c0e; --raised: #17191d; --well: #0b0c0e; --line: #1f2227; --line-strong: #5f6672;
+  --ink: #f2f3f5; --ink-2: #aab0bb; --ink-3: #9299a5; --link: #74b0ff; --live: #30d18a; --on-live: #00150b; --action: #f2f3f5; --on-action: #000000;
+  --police: #74b0ff; --fire: #ff8f6b; --ems: #4bd8c0; --works: #dcc35a; --other: #aab0bb;
+  --p1: #e02d3c; --on-p1: #ffffff; --p2: #ffd23f; --on-p2: #1c1500; --good: #30d18a; --bad: #ff8a87; --bad-bg: #2a0c0f; --warn-bg: #221b04;
+  --lcd: #10251b; --lcd-2: #10251b; --lcd-ink: #7ff0b8; --lcd-dim: #7ff0b833;
+  --s0: #f2f3f5; --s1: #ffc37a; --s2: #8fc0ff; --s3: #a8e58a; --s4: #f0a3e0;
+  --m-land: #000000; --m-water: #0a1420; --m-green: #071009; --m-build: #0f1114; --m-road: #1f2329; --m-main: #2e343d; --m-motor: #454d5a; --m-line: #5f6672; --m-text: #d5d9e0; --m-text-2: #9299a5;
+  --font: system-ui, -apple-system, 'Segoe UI', 'Roboto', sans-serif; --font-sign: system-ui, -apple-system, 'Segoe UI', 'Roboto', sans-serif; --sign-space: -0.015em; --r: 12px; --r-lg: 18px; --btn-bg: #17191d; --lcd-shadow: none;
+}
+
+/* Night vision: red light only, so eyes stay adapted in a dark car or at the telescope. */
+[data-theme='red'] {
+  color-scheme: dark;
+  --ground: #0a0000; --panel: #140101; --raised: #1f0303; --well: #050000; --line: #4a0c08; --line-strong: #b32e20;
+  --ink: #ff7a66; --ink-2: #f4604c; --ink-3: #ee5a46; --link: #ff9180; --live: #ff9180; --on-live: #1a0000; --action: #ff5b45; --on-action: #140000;
+  --police: #ff7a66; --fire: #ff7a66; --ems: #ff7a66; --works: #ff7a66; --other: #f4604c;
+  --p1: #ff8a78; --on-p1: #1a0000; --p2: #a51d10; --on-p2: #ffe0da; --good: #ff7a66; --bad: #ff9a8a; --bad-bg: #330503; --warn-bg: #2a0503;
+  --lcd: #3a0502; --lcd-2: #2c0402; --lcd-ink: #ff8a78; --lcd-dim: #ff8a7833;
+  --s0: #ff7a66; --s1: #ff9a8a; --s2: #f4604c; --s3: #ffb0a4; --s4: #ff6b57;
+  --m-land: #0c0101; --m-water: #050000; --m-green: #120202; --m-build: #1a0403; --m-road: #360a06; --m-main: #51110b; --m-motor: #762016; --m-line: #8c2418; --m-text: #f4604c; --m-text-2: #d9452f;
+  --lcd-shadow: none; --shadow: 0 0 0 1px #a8281c;
+}
+
+/* Amber terminal: a 1983 CAD screen. One typeface, square corners, faint scan lines. */
+[data-theme='amber'] {
+  color-scheme: dark;
+  --ground: #120c02; --panel: #191104; --raised: #2a1d07; --well: #0a0701; --line: #4f380e; --line-strong: #a87a22;
+  --ink: #ffc04a; --ink-2: #e2a233; --ink-3: #d3952b; --link: #ffd98c; --live: #ffe6b0; --on-live: #1a1000; --action: #ffb52e; --on-action: #160d00;
+  --police: #ffc04a; --fire: #ff9d5c; --ems: #e9d27a; --works: #d9a441; --other: #e2a233;
+  --p1: #ffc04a; --on-p1: #160d00; --p2: #7a5310; --on-p2: #ffe6b0; --good: #ffd98c; --bad: #ff9d5c; --bad-bg: #3a1a06; --warn-bg: #33240a;
+  --lcd: #2a1d07; --lcd-2: #2a1d07; --lcd-ink: #ffd06b; --lcd-dim: #ffd06b33;
+  --s0: #ffc04a; --s1: #ffe6b0; --s2: #e2a233; --s3: #ffd98c; --s4: #ff9d5c;
+  --m-land: #120c02; --m-water: #080500; --m-green: #171003; --m-build: #1f1605; --m-road: #3a290a; --m-main: #58400f; --m-motor: #80601b; --m-line: #a87a22; --m-text: #ffc04a; --m-text-2: #d3952b;
+  --font: 'B612 Mono', ui-monospace, monospace; --font-sign: 'B612 Mono', ui-monospace, monospace; --sign-case: uppercase; --sign-space: 0; --r: 0px; --r-lg: 0px; --lcd-shadow: none; --shadow: 0 0 0 1px #a87a22;
+  --page-image: repeating-linear-gradient(#ffb52e08 0 1px, transparent 1px 3px); --nav-on: #ffc04a; --nav-on-ink: #160d00;
+}
+
+/* Windows 95: grey plastic, two-pixel bevels, navy title bars. */
+[data-theme='win95'] {
+  color-scheme: light;
+  --ground: #c0c0c0; --panel: #c0c0c0; --raised: #dfdfdf; --well: #ffffff; --line: #808080; --line-strong: #404040;
+  --ink: #000000; --ink-2: #202020; --ink-3: #303030; --link: #000090; --live: #700000; --on-live: #ffffff; --action: #000080; --on-action: #ffffff;
+  --police: #000090; --fire: #800000; --ems: #004840; --works: #403800; --other: #303030;
+  --p1: #a00000; --on-p1: #ffffff; --p2: #ffff00; --on-p2: #000000; --good: #004800; --bad: #800000; --bad-bg: #ffffff; --warn-bg: #ffffe1;
+  --lcd: #000000; --lcd-2: #000000; --lcd-ink: #00ff40; --lcd-dim: #00ff4044;
+  --s0: #000000; --s1: #700000; --s2: #000090; --s3: #004000; --s4: #580058;
+  --m-land: #ece9d8; --m-water: #8fb8d8; --m-green: #b8d8a8; --m-build: #d4d0c0; --m-road: #ffffff; --m-main: #ffff90; --m-motor: #ffc040; --m-line: #606060; --m-text: #000000; --m-text-2: #303030;
+  --font: 'MS Sans Serif', 'Microsoft Sans Serif', Tahoma, Geneva, Arial, sans-serif; --font-sign: 'MS Sans Serif', 'Microsoft Sans Serif', Tahoma, Geneva, Arial, sans-serif; --sign-space: 0; --r: 0px; --r-lg: 0px;
+  --btn-bg: #c0c0c0; --btn-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #ffffff, inset -2px -2px #808080, inset 2px 2px #dfdfdf; --btn-down: inset -1px -1px #ffffff, inset 1px 1px #0a0a0a, inset -2px -2px #dfdfdf, inset 2px 2px #808080;
+  --card-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #ffffff, inset -2px -2px #808080, inset 2px 2px #dfdfdf; --well-shadow: inset -1px -1px #ffffff, inset 1px 1px #808080, inset 2px 2px #0a0a0a;
+  --h1-bg: linear-gradient(90deg, #000080, #1058a8); --h1-ink: #ffffff; --h1-pad: 5px 9px; --nav-on: #dfdfdf; --lcd-shadow: inset 1px 1px #808080, inset -1px -1px #ffffff; --shadow: 2px 2px 0 #00000080; --focus: #000000;
+}
+
+/* Highway sign: white on interstate green, rounded borders, exit-tab yellow. */
+[data-theme='sign'] {
+  color-scheme: dark;
+  --ground: #00492e; --panel: #005638; --raised: #006341; --well: #003521; --line: #2c7f5e; --line-strong: #ffffff;
+  --ink: #ffffff; --ink-2: #e2f2ea; --ink-3: #cfe8dc; --link: #ffe14d; --live: #ffd100; --on-live: #1d1600; --action: #ffffff; --on-action: #00492e;
+  --police: #cfe4ff; --fire: #ffd2b8; --ems: #a9f7e2; --works: #ffe98a; --other: #e2f2ea;
+  --p1: #b51220; --on-p1: #ffffff; --p2: #ffd100; --on-p2: #1d1600; --good: #a5f5bd; --bad: #ffd0ca; --bad-bg: #6d141b; --warn-bg: #4a4300;
+  --lcd: #14181a; --lcd-2: #14181a; --lcd-ink: #ffb52e; --lcd-dim: #ffb52e33;
+  --s0: #ffffff; --s1: #ffe08a; --s2: #cfe4ff; --s3: #d3f7a6; --s4: #ffd0f0;
+  --m-land: #06402b; --m-water: #04283c; --m-green: #0a4c32; --m-build: #0b5438; --m-road: #2c7f5e; --m-main: #5aa486; --m-motor: #ffffff; --m-line: #ffd100; --m-text: #ffffff; --m-text-2: #cfe8dc;
+  --bw: 2px; --r: 8px; --r-lg: 14px; --lcd-shadow: none; --shadow: 0 10px 24px #00000066;
+}
+
+/* Morning paper: ink on newsprint, serif headlines, one red. */
+[data-theme='paper'] {
+  color-scheme: light;
+  --ground: #f3ecdc; --panel: #f3ecdc; --raised: #fbf7ec; --well: #e9e0ca; --line: #c9bda0; --line-strong: #4b4336;
+  --ink: #1c1812; --ink-2: #4a4234; --ink-3: #574e3e; --link: #7a1616; --live: #8f1a1a; --on-live: #ffffff; --action: #1c1812; --on-action: #f3ecdc;
+  --police: #24457c; --fire: #8f2a0c; --ems: #1d5a4b; --works: #5e4b05; --other: #4a4234;
+  --p1: #9c1717; --on-p1: #ffffff; --p2: #e6c34a; --on-p2: #1c1812; --good: #2c5a2a; --bad: #9c1717; --bad-bg: #f4d9d0; --warn-bg: #f5e6b0;
+  --lcd: #1c1812; --lcd-2: #1c1812; --lcd-ink: #f3ecdc; --lcd-dim: #f3ecdc33;
+  --s0: #1c1812; --s1: #7a4208; --s2: #24457c; --s3: #3b5712; --s4: #70285f;
+  --m-land: #efe6d2; --m-water: #c9cdbf; --m-green: #dfdcbd; --m-build: #ddd0b2; --m-road: #fdfaf1; --m-main: #d8c79c; --m-motor: #b89d68; --m-line: #857657; --m-text: #1c1812; --m-text-2: #574e3e;
+  --font: Charter, 'Bitstream Charter', 'Sitka Text', Cambria, Georgia, serif; --font-sign: 'Iowan Old Style', 'Palatino Linotype', 'URW Palladio L', Palatino, Georgia, serif; --sign-space: -0.012em; --r: 0px; --r-lg: 0px; --lcd-shadow: none; --shadow: 0 6px 18px #1c181233;
+}
+
+/* Blueprint: white line work on drafting blue, over a fine grid. */
+[data-theme='blueprint'] {
+  color-scheme: dark;
+  --ground: #0d3468; --panel: #0f3a73; --raised: #154480; --well: #0a2a56; --line: #3c6ba6; --line-strong: #a9c9ee;
+  --ink: #f4f9ff; --ink-2: #cfe1f7; --ink-3: #bcd4f0; --link: #ffe08a; --live: #ffe08a; --on-live: #12233c; --action: #f4f9ff; --on-action: #0d3468;
+  --police: #bcdcff; --fire: #ffc4a3; --ems: #9df0dc; --works: #ffe08a; --other: #cfe1f7;
+  --p1: #ffffff; --on-p1: #a3122a; --p2: #ffd34d; --on-p2: #12233c; --good: #a8f0b8; --bad: #ffc9c4; --bad-bg: #5e1f3d; --warn-bg: #4d4a2c;
+  --lcd: #f4f9ff; --lcd-2: #f4f9ff; --lcd-ink: #0d3468; --lcd-dim: #0d346833;
+  --s0: #f4f9ff; --s1: #ffd9a0; --s2: #bcdcff; --s3: #cdf5a5; --s4: #ffcdf0;
+  --m-land: #0f376d; --m-water: #0a2a56; --m-green: #113d74; --m-build: #174886; --m-road: #3f6ea8; --m-main: #6c99cf; --m-motor: #cfe1f7; --m-line: #a9c9ee; --m-text: #f4f9ff; --m-text-2: #bcd4f0;
+  --font-sign: 'B612 Mono', ui-monospace, monospace; --sign-case: uppercase; --sign-space: -0.03em; --r: 0px; --r-lg: 0px; --lcd-shadow: none; --shadow: 0 0 0 1px #a9c9ee;
+  --page-image: linear-gradient(#ffffff0d 1px, transparent 1px), linear-gradient(90deg, #ffffff0d 1px, transparent 1px);
+}

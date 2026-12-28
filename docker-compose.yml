@@ -1,0 +1,13 @@
+# docker compose up -d, then open http://localhost:3000 and enter the setup code from: docker compose logs
+services:
+  scanner-map:
+    image: ghcr.io/poisonednumber/scanner-map:latest
+    build: { context: ., dockerfile: packaging/docker/Dockerfile }
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    volumes: ["scanner-map:/data"]
+    stop_grace_period: 40s
+    # NVIDIA graphics card (needs the NVIDIA Container Toolkit):
+    # gpus: all
+volumes:
+  scanner-map:

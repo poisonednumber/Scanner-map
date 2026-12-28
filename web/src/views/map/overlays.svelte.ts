@@ -1,0 +1,57 @@
+import type { MapStyle } from '../../lib/basemap'
+import { router } from '../../lib/router.svelte'
+import { save, saved } from '../../lib/ui.svelte'
+
+export const flags = {
+  units: { name: 'Units on a call', about: 'A dashed edge means the spot is worked out from what was said' },
+  speech: { name: 'Words on the map', about: 'What is being said, beside its pin' },
+  rail: { name: 'Open incidents', about: 'Cards along the edge, with units and a running clock' },
+  places: { name: 'My alert places', about: 'A coloured circle around each place an alert watches. Only admins see them' },
+  flows: { name: 'Where units are heading', about: 'A moving line to the destination, not the road taken' },
+  trails: { name: 'Where units have been', about: 'A fading line between places they were heard at' },
+  ripples: { name: 'Ripples for new calls', about: 'Bigger for a life threat' },
+  pulse: { name: 'Rings on the newest pins', about: 'They keep pulsing until something newer comes' },
+  glow: { name: 'Channel areas', about: 'A county or town lights up while its channel talks' },
+  banner: { name: 'New call banner', about: 'Shows each newly mapped call for a few seconds' },
+  ticker: { name: 'Ticker', about: 'The latest calls in one line, also those with no address' },
+  timeline: { name: 'Timeline', about: 'Drag back to replay, one tap returns to live' },
+  heat: { name: 'Heat map', about: 'Where calls happen most' },
+  radar: { name: 'Rain radar', about: 'United States only' },
+  warnings: { name: 'Weather warnings', about: 'From the National Weather Service' },
+} as const
+export type Flag = keyof typeof flags
+export type On = Record<Flag, boolean>
+const set = (...on: Flag[]): On => Object.fromEntries(Object.keys(flags).map((k) => [k, on.includes(k as Flag)])) as On
+export const presets = {
+  calm: { name: 'Calm', on: set('units', 'speech') },
+  live: { name: 'Live ops', on: set('pulse', 'units', 'speech', 'rail', 'flows', 'trails', 'ripples', 'glow', 'banner', 'timeline') },
+  wall: { name: 'Wall', on: set('places', 'pulse', 'units', 'speech', 'rail', 'flows', 'ripples', 'glow', 'ticker') },
+} as const
+const start = set('places', 'pulse', 'units', 'speech', 'rail', 'flows', 'ripples', 'timeline')
+
+class Overlays {
+  private map = $state.raw<On>({ ...start, ...saved<Partial<On>>('overlays', {}) })
+  /** A wall screen keeps its own, so it leaves the usual map alone. */
+  private big = $state.raw<On>({ ...presets.wall.on, ...saved<Partial<On>>('overlays-wall', {}) })
+  private wall = $derived(router.search.get('wall') === '1')
+  on: On = $derived(this.wall ? this.big : this.map)
+  style = $state<MapStyle>(saved<MapStyle>('map-style', 'auto'))
+  /** The camera moves by itself, for a wall screen. */
+  director = $state(false)
+  /** The server knows no outline for any channel, so nothing can light up. */
+  noAreas = $state(false)
+  strength = $state(saved('heat-strength', 1))
+  reach = $state(saved('heat-reach', 1))
+  /** How many pins send out rings, and how far those go. */
+  pulses = $state(saved('pulses', 3))
+  pulseReach = $state(saved('pulse-reach', 1))
+  setPulses(n: number, reach: number) { this.pulses = n; this.pulseReach = reach; save('pulses', n); save('pulse-reach', reach) }
+  toggle(f: Flag) { this.use({ ...this.on, [f]: !this.on[f] }) }
+  use(on: On) { if (this.wall) { this.big = on; save('overlays-wall', on) } else { this.map = on; save('overlays', on) } }
+  setStyle(s: MapStyle) { this.style = s; save('map-style', s) }
+  setHeat(strength: number, reach: number) { this.strength = strength; this.reach = reach; save('heat-strength', strength); save('heat-reach', reach) }
+  /** The ready-made sets leave the alert places as they are. */
+  preset(p: keyof typeof presets) { this.use({ ...presets[p].on, places: this.on.places }) }
+  is(p: keyof typeof presets) { return Object.entries(presets[p].on).every(([k, v]) => k === 'places' || this.on[k as Flag] === v) }
+}
+export const overlays = new Overlays()

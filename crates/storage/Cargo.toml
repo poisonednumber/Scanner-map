@@ -1,0 +1,39 @@
+[package]
+name = "sm-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# A stand-in for S3, for tests of this crate and of the whole program.
+testing = ["dep:axum"]
+
+[dependencies]
+sm-core.workspace = true
+sm-audio.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true
+bytes.workspace = true
+rand.workspace = true
+jiff = { version = "0.2", features = ["serde"] }
+fs4 = "0.13"
+object_store = { version = "0.14", default-features = false, features = ["aws"] }
+# LAME itself (LGPL), compiled in.
+mp3lame-encoder = "0.3"
+fdk-aac = "0.8"
+axum = { version = "0.8", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"
+
+[dev-dependencies]
+sm-storage = { path = ".", features = ["testing"] }
+tempfile.workspace = true
+sm-audio.workspace = true
