@@ -263,7 +263,7 @@ fn unpack(archive: &Path, exe_name: &str, to: &Path) -> Result<()> {
         let mut zip = zip::ZipArchive::new(file)?;
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i)?;
-            if entry.is_file() && is_it(Path::new(entry.name())) {
+            if entry.is_file() && entry.name().is_ok_and(|n| is_it(Path::new(&*n))) {
                 copy(&mut entry)?;
                 found = true;
                 break;

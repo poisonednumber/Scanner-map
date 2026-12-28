@@ -152,7 +152,7 @@ pub(super) fn unpack(file: &Path, to: &Path, tell: &dyn Fn(f32, &str)) -> Result
     let total = z.len();
     for i in 0..total {
         let mut f = z.by_index(i)?;
-        let name = f.name().to_string();
+        let Ok(name) = f.name().map(|n| n.into_owned()) else { continue };
         let ours = [DATABASE, CONFIG].contains(&name.as_str()) || SMALL.contains(&name.as_str()) || name.strip_prefix(AUDIO).is_some_and(sm_storage::is_safe);
         if !ours {
             continue;

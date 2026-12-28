@@ -39,7 +39,7 @@ impl ShapeFile {
     pub fn from_zip(file: impl Read + Seek) -> Result<Self> {
         let mut zip = zip::ZipArchive::new(file).context("the Census file isn't a zip")?;
         let mut part = |ext: &str| -> Result<Vec<u8>> {
-            let name = zip.file_names().find(|n| n.ends_with(ext)).with_context(|| format!("no {ext} in the Census file"))?.to_string();
+            let name = zip.file_names().flatten().find(|n| n.ends_with(ext)).with_context(|| format!("no {ext} in the Census file"))?.to_string();
             let mut out = vec![];
             zip.by_name(&name)?.read_to_end(&mut out)?;
             Ok(out)
