@@ -1,0 +1,112 @@
+/* Look: a dispatcher's desk at night, a county road atlas by day.
+   Barlow comes from highway signs; the radio strip is a backlit LCD.
+   Amber means "live now" and nothing else. */
+@import '@fontsource/barlow/latin-400.css';
+@import '@fontsource/barlow/latin-500.css';
+@import '@fontsource/barlow/latin-600.css';
+@import '@fontsource/barlow-condensed/latin-600.css';
+@import '@fontsource/b612-mono/latin-400.css';
+
+@import './themes.css';
+
+:root {
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --fast: 140ms;
+  --gap: 16px;
+  /* Room inside rows and controls; compact mode shrinks it. */
+  --dy: 1;
+  --top: env(safe-area-inset-top, 0px);
+  /* An iPhone blurs a little below its status bar as well; controls keep out of that. */
+  --clear: min(26px, calc(var(--top) * 0.45));
+  --bottom: env(safe-area-inset-bottom, 0px);
+  --left: env(safe-area-inset-left, 0px);
+  --right: env(safe-area-inset-right, 0px);
+}
+[data-density='compact'] { --dy: 0.55; }
+[data-size='s'] { font-size: 90%; }
+[data-size='l'] { font-size: 115%; }
+[data-size='xl'] { font-size: 135%; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { height: 100%; overflow: hidden; }
+#app { height: 100vh; height: 100dvh; }
+body { margin: 0; background-color: var(--ground); background-image: var(--page-image); background-size: 22px 22px; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; color: var(--ink); font: 400 0.9375rem/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { font-family: var(--font-sign); font-weight: 600; line-height: 1.1; margin: 0; letter-spacing: var(--sign-space); text-transform: var(--sign-case); text-wrap: balance; }
+h1 { font-size: 1.875rem; }
+h2 { font-size: 1.375rem; }
+h3 { font-size: 1.125rem; }
+p { margin: 0; }
+a { color: var(--link); text-underline-offset: 2px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:disabled { cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+::selection { background: var(--live); color: var(--on-live); }
+.mono { font-family: var(--font-mono); font-size: 0.86em; }
+.num { font-variant-numeric: tabular-nums; }
+.dim { color: var(--ink-2); }
+.small { font-size: 0.8125rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row { display: flex; align-items: center; gap: 8px; }
+.wrap { flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; }
+.stack { display: grid; gap: 12px; align-content: start; }
+.stack > * { min-width: 0; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: calc(30px + 8px * var(--dy)); padding: 5px 14px; border: var(--bw) solid var(--line-strong); border-radius: var(--r); background: var(--btn-bg); box-shadow: var(--btn-shadow); touch-action: manipulation; color: var(--ink); font-weight: 500; text-decoration: none; transition: background var(--fast), border-color var(--fast), transform var(--fast); }
+@media (hover: hover) { .btn:hover:not(:disabled) { background: var(--raised); border-color: var(--ink-2); } }
+.btn:active:not(:disabled), .btn[aria-pressed='true'] { box-shadow: var(--btn-down); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+.btn:disabled { opacity: 0.55; }
+.btn.primary { background: var(--action); border-color: var(--action); color: var(--on-action); }
+.btn.primary:hover:not(:disabled) { background: var(--action); filter: brightness(1.08); }
+.btn.danger { color: var(--bad); border-color: var(--bad); }
+.btn.quiet { border-color: transparent; }
+.btn.icon { width: 38px; padding: 0; flex: none; }
+.btn.sm { min-height: 30px; padding: 2px 10px; font-size: 0.8438rem; }
+.btn.sm.icon { width: 30px; padding: 0; }
+.btn[aria-pressed='true'] { background: var(--ink); color: var(--ground); border-color: var(--ink); }
+
+.input, select.input, textarea.input { width: 100%; min-height: 38px; padding: 7px 10px; background: var(--well); box-shadow: var(--well-shadow); border: var(--bw) solid var(--line-strong); border-radius: var(--r); }
+.input::placeholder { color: var(--ink-3); }
+textarea.input { resize: vertical; }
+input[type='checkbox'], input[type='radio'] { width: 18px; height: 18px; accent-color: var(--action); flex: none; margin: 0; }
+input[type='range'] { accent-color: var(--action); }
+
+.page { height: 100%; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: max(22px, calc(8px + var(--clear))) calc(clamp(14px, 2.6vw, 36px) + var(--right)) 40px clamp(14px, 2.6vw, 36px); }
+.card { background: var(--panel); border: var(--bw) solid var(--line); border-radius: var(--r-lg); box-shadow: var(--card-shadow); }
+.page > h1, .page > header > h1:first-child { background: var(--h1-bg); color: var(--h1-ink); padding: var(--h1-pad); }
+.notice { padding: 10px 14px; border-left: 4px solid var(--line-strong); background: var(--panel); }
+.notice.bad { border-color: var(--bad); background: var(--bad-bg); }
+.notice.warn { border-color: var(--p2); background: var(--warn-bg); }
+.notice.good { border-color: var(--good); }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; font-weight: 500; font-size: 0.8125rem; color: var(--ink-2); }
+th, td { padding: calc(2px + 6px * var(--dy)) 10px calc(2px + 6px * var(--dy)) 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+
+@media (pointer: coarse), (max-width: 760px) {
+  .btn, .btn.sm, .input, select.input { min-height: 44px; }
+  .btn.icon, .btn.sm.icon { width: 44px; }
+  input[type='checkbox'], input[type='radio'] { width: 22px; height: 22px; }
+  input[type='range'] { min-height: 44px; }
+  label:has(> input[type='checkbox']), label:has(> input[type='radio']), summary, .mini { min-height: 44px; }
+  summary, .mini { align-content: center; }
+  /* Small things keep their looks and get a finger-sized area around them. */
+  .tap { position: relative; } .tap::after { content: ''; position: absolute; left: -6px; right: -6px; top: 50%; height: 44px; transform: translateY(-50%); }
+  /* Below 16 px, Safari zooms the page when a field gets the cursor. */
+  input, select, textarea, .input { font-size: max(1rem, 16px) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+/* Map controls, in our own colours. */
+.maplibregl-ctrl-group { background: var(--panel) !important; border-radius: var(--r) !important; box-shadow: 0 0 0 var(--bw) var(--line-strong) !important; }
+@media (pointer: coarse) { .maplibregl-ctrl-group button { width: 44px !important; height: 44px !important; } }
+[data-scheme='dark'] .maplibregl-ctrl-icon { filter: invert(1); }
+.maplibregl-ctrl-group button + button { border-color: var(--line) !important; }
+.maplibregl-ctrl-attrib, .maplibregl-ctrl-scale { background: color-mix(in srgb, var(--panel) 85%, transparent) !important; color: var(--ink-2) !important; border-color: var(--line-strong) !important; }
+.maplibregl-ctrl-attrib a { color: var(--ink-2) !important; }
+[data-scheme='dark'] .maplibregl-ctrl-attrib-button { filter: invert(1); }

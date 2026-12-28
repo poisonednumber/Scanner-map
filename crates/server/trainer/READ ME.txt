@@ -1,0 +1,24 @@
+Scanner Map trainer
+
+Teaches the speech model from the transcripts you and others put right.
+
+1. Unzip this folder on a computer with an NVIDIA graphics card and a driver
+   from 2025 or later. It can be another computer than the one Scanner Map
+   runs on, as long as it can open Scanner Map's address.
+2. Close games and other programs that use the graphics card.
+3. Windows: double-click Train.bat. Linux: run ./train.sh
+
+The first time it downloads Python, PyTorch and the original model (from
+astral.sh, pytorch.org, pypi.org and huggingface.co), several GB in all.
+Your recordings only go from Scanner Map to this computer.
+
+It learns from most of the examples and tests itself on the rest. If it does
+better than before, the new model appears in Scanner Map under
+Settings > Training, where you decide whether to use it.
+
+Do it again whenever there are more examples. Keep this folder to yourself:
+scanner-map.json holds a key that gives access to the examples. Downloading a
+new kit in Scanner Map makes this one stop working.
+
+More choices: Train.bat --only-fetch saves the recordings and transcripts in
+the "examples" folder without learning, for use with other tools.
