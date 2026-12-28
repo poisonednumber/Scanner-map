@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Scanner Map</string>
+    <string name="features">What this app can do</string>
+    <string name="near_short">Near me alerts</string>
+</resources>

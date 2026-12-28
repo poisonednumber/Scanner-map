@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="features" android:icon="@drawable/ic_pin" android:shortcutShortLabel="@string/near_short" android:shortcutLongLabel="@string/features">
+        <intent android:action="net.scannermap.app.FEATURES" android:targetPackage="net.scannermap.app" android:targetClass="net.scannermap.app.MainActivity" />
+    </shortcut>
+</shortcuts>

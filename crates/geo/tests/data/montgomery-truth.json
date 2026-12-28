@@ -1,0 +1,464 @@
+{
+"8630 Fenton Street, Silver Spring": [
+38.9979273,
+-77.0286378
+],
+"8510 Fenton Street, Silver Spring": [
+38.9960159,
+-77.0249983
+],
+"11231 Veirs Mill Road, Silver Spring": [
+39.0408827,
+-77.0560308
+],
+"11727 Veirs Mill Road, Silver Spring": [
+39.0491382,
+-77.0694582
+],
+"12101 Rockville Pike, Rockville": [
+39.0565947,
+-77.1189554
+],
+"8300 16th Street, Silver Spring": [
+38.9928242,
+-77.0367493
+],
+"8307 16th Street, Silver Spring": [
+38.9930961,
+-77.0359166
+],
+"8728 Piney Branch Road, Silver Spring": [
+38.9994825,
+-76.9966265
+],
+"2705 Randolph Road, Silver Spring": [
+39.0588081,
+-77.0558898
+],
+"6809 New Hampshire Avenue, Takoma Park": [
+38.9733034,
+-76.9958122
+],
+"11366 Connecticut Avenue, Kensington": [
+39.0417675,
+-77.0778359
+],
+"630 Wayne Avenue, Silver Spring": [
+38.998175,
+-77.0203925
+],
+"213 Dale Drive, Silver Spring": [
+38.9964634,
+-77.0121741
+],
+"818 University Boulevard West, Silver Spring": [
+39.0322028,
+-77.0233698
+],
+"33 University Boulevard East, Silver Spring": [
+39.0197956,
+-77.0127734
+],
+"12320 Village Square Terrace, Rockville": [
+39.0596848,
+-77.1091914
+],
+"4217 Bel Pre Road, Rockville": [
+39.0928705,
+-77.0852638
+],
+"4501 Bel Pre Road, Rockville": [
+39.0946718,
+-77.0900688
+],
+"4407 Muncaster Mill Road, Rockville": [
+39.112711,
+-77.0873355
+],
+"911 Clopper Road, Gaithersburg": [
+39.1453731,
+-77.2227927
+],
+"517 Quince Orchard Road, Gaithersburg": [
+39.1442222,
+-77.2194949
+],
+"19730 Germantown Road, Germantown": [
+39.1803756,
+-77.2660206
+],
+"20120 Father Hurley Boulevard, Germantown": [
+39.189554,
+-77.274163
+],
+"7801 Democracy Boulevard, Bethesda": [
+39.0245074,
+-77.1590877
+],
+"9601 Old Georgetown Road, Bethesda": [
+39.0132574,
+-77.1164695
+],
+"8317 Tuckerman Lane, Potomac": [
+39.0417055,
+-77.17037
+],
+"12609 Layhill Road, Silver Spring": [
+39.0637512,
+-77.048876
+],
+"2106 Briggs Chaney Road, Silver Spring": [
+39.0933649,
+-76.9672211
+],
+"14155 Castle Boulevard, Silver Spring": [
+39.0879823,
+-76.9376556
+],
+"10850 Lockwood Drive, Silver Spring": [
+39.0348566,
+-77.0006098
+],
+"2816 Hewitt Avenue, Silver Spring": [
+39.0806389,
+-77.0586793
+],
+"12988 Middlebrook Road, Germantown": [
+39.180759,
+-77.270176
+],
+"513 Watkins Mill Road, Gaithersburg": [
+39.1546184,
+-77.2281823
+],
+"9305 Flower Avenue, Silver Spring": [
+39.0087782,
+-77.0079371
+],
+"7325 Carroll Avenue, Takoma Park": [
+38.9788564,
+-77.0051243
+],
+"950 Bonifant Street, Silver Spring": [
+38.9934191,
+-77.0256667
+],
+"8616 Cameron Street, Silver Spring": [
+38.9982153,
+-77.029351
+],
+"509 North Frederick Avenue, Gaithersburg": [
+39.1518371,
+-77.2107122
+],
+"850 East Gude Drive, Rockville": [
+39.1010966,
+-77.1389412
+],
+"8668 Colesville Road, Silver Spring": [
+38.9975668,
+-77.0273707
+],
+"9200 16th Street, Silver Spring": [
+39.0059129,
+-77.0406671
+],
+"14255 Castle Boulevard, Silver Spring": [
+39.0896302,
+-76.9385269
+],
+"Georgia Avenue and Colesville Road, Silver Spring": [
+38.995972986662,
+-77.028249968614
+],
+"Georgia Avenue and Wayne Avenue, Silver Spring": [
+38.994567006459,
+-77.026988995579
+],
+"Veirs Mill Road and Randolph Road, Silver Spring": [
+39.056168997271,
+-77.082711028543
+],
+"New Hampshire Avenue and Randolph Road, Silver Spring": [
+39.075668985155,
+-77.002102960179
+],
+"Connecticut Avenue and Bel Pre Road, Silver Spring": [
+39.091933983743,
+-77.070343029137
+],
+"Piney Branch Road and Flower Avenue, Silver Spring": [
+38.998224993124,
+-77.00364498319
+],
+"Clopper Road and Great Seneca Highway, Germantown": [
+39.1589723,
+-77.2752499
+],
+"Shady Grove Road and Frederick Road, Rockville": [
+39.1224228,
+-77.1776071
+],
+"Democracy Boulevard and Seven Locks Road, Bethesda": [
+39.023325986103,
+-77.162412008468
+],
+"Columbia Pike and Randolph Road, Silver Spring": [
+39.0623606,
+-76.9629044
+],
+"Columbia Pike and Briggs Chaney Road, Silver Spring": [
+39.0828849,
+-76.9483306
+],
+"Frederick Road and Shady Grove Road, Rockville": [
+39.1224228,
+-77.1776071
+],
+"River Road and Falls Road, Potomac": [
+39.018043001073,
+-77.208945973803
+],
+"Holy Cross Hospital, Silver Spring": [
+39.0149062,
+-77.0351498
+],
+"Suburban Hospital, Bethesda": [
+38.9978061,
+-77.1105393
+],
+"Montgomery Blair High School, Silver Spring": [
+39.0178337,
+-77.0109697
+],
+"Wheaton Regional Park, Wheaton": [
+39.0543237,
+-77.0345597
+],
+"Westfield Wheaton, Wheaton": [
+39.036438,
+-77.0546278
+],
+"Shady Grove, Redland Road, Derwood": [
+39.1199123,
+-77.1646588
+],
+"Adventist HealthCare Shady Grove Medical Center, Rockville": [
+39.0984534,
+-77.198546
+],
+"John F. Kennedy High School, Silver Spring": [
+39.0656327,
+-77.0390929
+],
+"Adventist HealthCare White Oak Medical Center, Silver Spring": [
+39.0496634,
+-76.9572577
+],
+"Rockville Memorial Library, Rockville": [
+39.0864969,
+-77.1515308
+],
+"14220 Quince Orchard Road, Gaithersburg": [
+39.0894915,
+-77.2511966
+],
+"13611 Layhill Road, Silver Spring": [
+39.0801208,
+-77.0463811
+],
+"10201 Democracy Boulevard, Potomac": [
+39.0251076,
+-77.1896523
+],
+"9404 Old Georgetown Road, Bethesda": [
+39.0087645,
+-77.114023
+],
+"12405 Georgia Avenue, Silver Spring": [
+39.0610499,
+-77.0517314
+],
+"4402 Aspen Hill Road, Rockville": [
+39.0788964,
+-77.087669
+],
+"4613 Aspen Hill Road, Rockville": [
+39.0768694,
+-77.092628
+],
+"12201 Darnestown Road, Gaithersburg": [
+39.1183579,
+-77.2530133
+],
+"5016 River Road, Bethesda": [
+38.9617755,
+-77.09975
+],
+"1071 Seven Locks Road, Rockville": [
+39.0617388,
+-77.1602601
+],
+"12317 Falls Road, Potomac": [
+39.0580781,
+-77.1776471
+],
+"18900 Montgomery Village Avenue, Montgomery Village": [
+39.1678048,
+-77.2054656
+],
+"614 Bonifant Street, Silver Spring": [
+38.997104,
+-77.018489
+],
+"936 Sligo Avenue, Silver Spring": [
+38.9898503,
+-77.0250717
+],
+"722 Sligo Avenue, Silver Spring": [
+38.990032,
+-77.018581
+],
+"415 Ellsworth Drive, Silver Spring": [
+39.0042713,
+-77.0207596
+],
+"8101 Carroll Avenue, Takoma Park": [
+38.9900262,
+-76.9930854
+],
+"7904 Flower Avenue, Takoma Park": [
+38.988325,
+-77.0011308
+],
+"14227 Castle Boulevard, Silver Spring": [
+39.0889675,
+-76.9386037
+],
+"1731 Briggs Chaney Road, Silver Spring": [
+39.0988502,
+-76.9741178
+],
+"2201 University Boulevard West, Silver Spring": [
+39.0417219,
+-77.0484815
+],
+"1323 University Boulevard East, Takoma Park": [
+38.9878895,
+-76.9868402
+],
+"12109 Connecticut Avenue, Silver Spring": [
+39.0544387,
+-77.0737384
+],
+"12349 Great Seneca Highway, Germantown": [
+39.1400918,
+-77.2602564
+],
+"1298 East Gude Drive, Rockville": [
+39.0982707,
+-77.1367388
+],
+"12311 Middlebrook Road, Germantown": [
+39.1764045,
+-77.2548542
+],
+"2600 Bel Pre Road, Silver Spring": [
+39.0900726,
+-77.0540642
+],
+"8052 Tuckerman Lane, Potomac": [
+39.0411855,
+-77.163174
+],
+"504 Wayne Avenue, Silver Spring": [
+38.9990681,
+-77.0168766
+],
+"Fenton Street and Wayne Avenue, Silver Spring": [
+38.995398993904,
+-77.024421032653
+],
+"Georgia Avenue and Randolph Road, Silver Spring": [
+39.057983007163,
+-77.049953974296
+],
+"Georgia Avenue and Norbeck Road, Rockville": [
+39.109513010687,
+-77.076136010985
+],
+"Layhill Road and Bonifant Road, Silver Spring": [
+39.090629004537,
+-77.044715032972
+],
+"University Boulevard and Colesville Road, Silver Spring": [
+39.020284984715,
+-77.012659967348
+],
+"New Hampshire Avenue and Lockwood Drive, Silver Spring": [
+39.039713016174,
+-76.990752025014
+],
+"Old Georgetown Road and Democracy Boulevard, Bethesda": [
+39.024894992856,
+-77.125512032238
+],
+"Quince Orchard Road and Darnestown Road, Gaithersburg": [
+39.117909503349,
+-77.252666505773
+],
+"Veirs Mill Road and Aspen Hill Road, Rockville": [
+39.069247006597,
+-77.105049966202
+],
+"Carroll Avenue and Flower Avenue, Takoma Park": [
+38.984766006077,
+-76.9985819808
+],
+"Rockville Pike and Randolph Road, Rockville": null,
+"East West Highway and Connecticut Avenue, Chevy Chase": [
+38.987943001141,
+-77.077261959191
+],
+"16th Street and East West Highway, Silver Spring": [
+38.994524007649,
+-77.036199027922
+],
+"Walter Johnson High School, Bethesda": [
+39.0250684,
+-77.130105
+],
+"Springbrook High School, Silver Spring": [
+39.058254,
+-77.0068678
+],
+"Wheaton, Georgia Avenue, Wheaton": [
+39.0377112,
+-77.0503618
+],
+"MedStar Montgomery Medical Center, Olney": [
+39.1535381,
+-77.0547209
+],
+"Leisure World, Norbeck": [
+39.1026582,
+-77.0755179
+],
+"Westfield Montgomery, Bethesda": [
+39.024176,
+-77.1460924
+],
+"Glenmont, Georgia Avenue, Glenmont": [
+39.0617838,
+-77.0535574
+],
+"Albert Einstein High School, Kensington": [
+39.039745,
+-77.0658409
+],
+"Brookside Gardens, Wheaton": [
+39.0576559,
+-77.0367506
+],
+"7231 River Falls Drive, Potomac": [38.981819, -77.219271]
+}

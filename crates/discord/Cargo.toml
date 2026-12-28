@@ -1,0 +1,38 @@
+[package]
+name = "sm-discord"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sm-core.workspace = true
+sm-audio.workspace = true
+sm-storage.workspace = true
+sm-ai.workspace = true
+sm-cad.workspace = true
+sm-geo.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true
+reqwest.workspace = true
+rand.workspace = true
+bytes.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+# Voice only. The driver speaks Discord's end-to-end encryption (DAVE), without which nobody hears anything.
+songbird = { version = "0.6.1", default-features = false, features = ["driver", "rustls", "tungstenite"] }
+# Map pictures.
+tiny-skia = "0.11"
+ab_glyph = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true
+axum = { version = "0.8", features = ["ws"] }
+sm-engine.workspace = true

@@ -1,0 +1,14 @@
+{
+  "name": "Scanner Map", "short_name": "Scanner Map", "id": "/", "start_url": "/", "scope": "/", "display": "standalone", "orientation": "any",
+  "background_color": "#171b1e", "theme_color": "#171b1e",
+  "description": "Live map and dispatch board for your local radio traffic.",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Listen", "url": "/listen" }, { "name": "Incidents", "url": "/board" }
+  ]
+}

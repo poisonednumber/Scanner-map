@@ -1,0 +1,6 @@
+target
+target-*
+**/node_modules
+web/dist
+data
+.git

@@ -1,0 +1,844 @@
+//! Whole stories over the radio.
+mod common;
+
+use common::*;
+use sm_cad::{CrewEdit, IncidentEdit, Judge};
+use sm_core::{Event, GeoMethod, IncidentStatus, Placement, Priority, UnitStatus, db};
+use std::sync::{Arc, Mutex};
+
+const FIRE: &str = "Box alarm, house fire, 8630 Fenton Street. Engine 74, Truck 12, Medic 25, Battalion Chief 704.";
+const CHEST: &str = "Engine 19, Medic 31, respond to 12401 Georgia Avenue for the chest pain.";
+
+#[tokio::test]
+async fn a_fire_from_start_to_finish() {
+    let mut r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    let i = r.incident(id);
+    assert_eq!((i.incident_type.as_str(), i.category.as_str(), i.priority, i.status, i.units.len()), ("Structure fire", "fire", Priority::P1, IncidentStatus::Dispatched, 4));
+    assert_eq!(r.unit("E74").dest_label.as_deref(), Some("8630 Fenton"));
+    assert!(r.unit("E74").lat.is_none(), "being sent somewhere isn't being there");
+    assert_eq!(r.say(20, DISPATCH, 101, "Engine 74 responding.").await, Some(id));
+    assert_eq!(r.say(240, TAC, 101, "Engine 74 on the scene, two story house, smoke showing. Engine 74 has command.").await, Some(id));
+    let e = r.unit("E74");
+    assert_eq!((e.status, e.loc_source.as_deref(), e.dest_lat), (UnitStatus::OnScene, Some("scene"), None));
+    assert!((e.lat.unwrap() - 38.9960).abs() < 1e-6);
+    // The tactical channel is this fire's now; nobody has to say a name.
+    assert_eq!(r.say(300, TAC, 555, "We have a working fire on the second floor, stretching a line.").await, Some(id));
+    assert_eq!(r.say(900, TAC, 101, "Command to dispatch, the fire is under control.").await, Some(id));
+    assert_eq!(r.incident(id).status, IncidentStatus::UnderControl);
+    r.say(1000, TAC, 131, "Medic 25 transporting one to Holy Cross Hospital.").await;
+    let m = r.unit("M25");
+    assert_eq!((m.status, m.dest_label.as_deref(), m.lat), (UnitStatus::Transporting, Some("Holy Cross Hospital"), None));
+    assert_eq!(r.incident(id).address.as_deref(), Some("8630 Fenton"), "the hospital isn't the scene");
+    r.say(1500, TAC, 131, "Medic 25 is at the hospital.").await;
+    let m = r.unit("M25");
+    assert_eq!((m.status, m.loc_source.as_deref(), m.dest_lat), (UnitStatus::AtHospital, Some("hospital"), None));
+    r.say(1600, DISPATCH, 101, "Engine 74 is in service.").await;
+    assert_eq!((r.unit("E74").status, r.unit("E74").incident_id), (UnitStatus::Available, None));
+    assert_eq!(r.incident(id).closed_at, None, "others are still there");
+    r.say(1700, TAC, 104, "Battalion Chief 704, command terminated, all units can clear.").await;
+    let i = r.incident(id);
+    assert_eq!(i.close_reason.as_deref(), Some("radio"));
+    assert!(i.units.iter().all(|u| u.cleared_at.is_some()));
+    let steps = i.units.iter().find(|u| u.name == "Engine 74").unwrap();
+    assert!(steps.dispatched_at < steps.en_route_at && steps.en_route_at < steps.on_scene_at && steps.on_scene_at < steps.cleared_at);
+    let mut kinds = vec![];
+    while let Ok(e) = r.events.try_recv() {
+        kinds.push(match e { Event::IncidentUpdated(_) => "incident", Event::IncidentLog(_) => "log", Event::UnitUpdated(_) => "unit", _ => "other" });
+    }
+    assert!(["incident", "log", "unit"].iter().all(|k| kinds.contains(k)) && !kinds.contains(&"other"));
+}
+
+#[tokio::test]
+async fn two_incidents_talked_about_in_turns() {
+    let mut r = Radio::new(None);
+    let fire = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    let chest = r.say(25, DISPATCH, CONSOLE, CHEST).await.unwrap();
+    assert_ne!(fire, chest);
+    assert_eq!(r.say(35, DISPATCH, 119, "Engine 19 responding.").await, Some(chest));
+    assert_eq!(r.say(40, DISPATCH, 101, "Engine 74 en route.").await, Some(fire));
+    r.restart();
+    assert_eq!(r.say(200, DISPATCH, 131, "Medic 31 on scene.").await, Some(chest));
+    // The dispatcher speaks of both at once: each unit keeps its own incident.
+    r.say(210, DISPATCH, CONSOLE, "Copy Medic 31 on scene. Engine 74, are you on scene?").await;
+    assert_eq!((r.unit("M31").incident_id, r.unit("E74").incident_id), (Some(chest), Some(fire)));
+    assert_eq!(r.unit("E74").status, UnitStatus::EnRoute, "a question isn't a status");
+    assert_eq!(r.say(400, DISPATCH, 131, "Medic 31 transporting to Holy Cross Hospital.").await, Some(chest));
+    // Engine 19 is pulled off to the fire.
+    assert_eq!(r.say(500, DISPATCH, CONSOLE, "Engine 19, respond to 8630 Fenton Street for the house fire.").await, Some(fire));
+    assert_eq!(r.unit("E19").incident_id, Some(fire));
+    assert!(r.incident(chest).units.iter().find(|u| u.name == "Engine 19").unwrap().cleared_at.is_some());
+}
+
+#[tokio::test]
+async fn units_sent_to_a_channel_are_followed_there() {
+    let r = Radio::new(None);
+    r.sql(&format!("UPDATE talkgroups SET label='MCFR 7A4 Inc 10',name='7A4 Incident 10' WHERE tgid={TAC}"));
+    let id = r.say(0, DISPATCH, CONSOLE, "12401 Georgia Avenue, trouble breathing, ALS 1, Paramedic Engine 719, Ambulance 719, respond on 7 Alpha 4, Box Area 1901.").await.unwrap();
+    let i = r.incident(id);
+    assert_eq!(i.units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["Paramedic Engine 719", "Ambulance 719"], "a channel is no unit");
+    assert_eq!(i.priority, Priority::P2);
+    // The reason was garbled, but help was sent.
+    let garbled = r.say(20, DISPATCH, CONSOLE, "900 Thayer Avenue, chess pane, ALS 1, Ambulance 702, respond on 7 Alpha 2.").await.unwrap();
+    assert_eq!((r.incident(garbled).incident_type.as_str(), r.incident(garbled).priority), ("Medical call", Priority::P2));
+    // Another incident on another channel; nobody gives a name or a place.
+    r.say(30, DISPATCH, CONSOLE, "7101 Democracy Boulevard, fall, BLS, Ambulance 726, respond on 7 Alpha 1.").await.unwrap();
+    assert_eq!(r.say(600, TAC, 5551, "We'll need a hand with the stairs, patient is conscious.").await, Some(id));
+}
+
+#[tokio::test]
+async fn show_me_clear_goes_by_the_radio() {
+    let r = Radio::new(None);
+    let id = r.say(0, POLICE, CONSOLE, "Charles 34, respond for the domestic, 12401 Georgia Avenue.").await.unwrap();
+    // A stranger clears: nobody is taken off anything.
+    assert_eq!(r.say(300, POLICE, 777, "Show me clear.").await, None);
+    assert_eq!(r.unit("C-34").incident_id, Some(id));
+    r.say(360, POLICE, 334, "Charles 34 on scene.").await;
+    assert_eq!(r.say(900, POLICE, 334, "Show me clear.").await, Some(id));
+    assert_eq!((r.unit("C-34").status, r.unit("C-34").incident_id), (UnitStatus::Available, None));
+    // Its last unit gone, the incident closes a little later, not at once.
+    r.wait_until(960).await;
+    assert_eq!(r.incident(id).closed_at, None);
+    r.wait_until(1200).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
+}
+
+#[tokio::test]
+async fn acknowledgements_and_echoes() {
+    let r = Radio::new(None);
+    let id = r.say(0, POLICE, CONSOLE, "Charles 34, burglar alarm, 7101 Democracy Boulevard.").await.unwrap();
+    assert_eq!(r.say(8, POLICE, 334, "Charles 34, that's clear.").await, Some(id));
+    assert_eq!(r.unit("C-34").incident_id, Some(id), "\"that's clear\" means understood");
+    // One that wasn't named offers to go.
+    assert_eq!(r.say(20, POLICE, 336, "Charles 36, show me en route too.").await, Some(id));
+    assert_eq!(r.unit("C-36").incident_id, Some(id));
+    // Somebody unknown repeats what a unit said: that radio isn't the unit's.
+    r.say(300, POLICE, 8500, "Copy, Charles 34 on scene.").await;
+    assert_eq!(r.count("SELECT COUNT(*) FROM radios WHERE radio_id=8500 AND unit_id IS NOT NULL"), 0);
+    // The console repeats names all day and is no unit.
+    r.say(400, POLICE, CONSOLE, "Copy, Charles 34 on scene.").await;
+    assert_eq!(r.count("SELECT COUNT(*) FROM radios WHERE is_console=1 AND unit_id IS NOT NULL"), 0);
+}
+
+#[tokio::test]
+async fn an_unknown_console_is_found_out() {
+    let r = Radio::new(None);
+    for (n, (a, b)) in [("Charles 34", "12401 Georgia Avenue"), ("Charles 35", "7101 Democracy Boulevard"), ("Charles 36", "900 Thayer Avenue"), ("Charles 37", "4511 Walsh Street")].into_iter().enumerate() {
+        r.say(n as i64 * 100, POLICE, 8000, &format!("{a}, respond for the burglar alarm, {b}.")).await;
+        r.say(n as i64 * 100 + 50, POLICE, 8000, &format!("Copy {a}, on scene.")).await;
+    }
+    assert_eq!(r.count("SELECT is_console FROM radios WHERE radio_id=8000"), 1);
+    assert_eq!(r.count("SELECT COUNT(*) FROM radios WHERE radio_id=8000 AND unit_id IS NOT NULL"), 0);
+}
+
+#[tokio::test]
+async fn the_same_event_is_one_incident() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Personal injury collision, Georgia Avenue and Colesville Road, Engine 19, Ambulance 19.").await.unwrap();
+    // Read out again, more units added, then the police on their own channel.
+    assert_eq!(r.say(60, DISPATCH, CONSOLE, "Again, personal injury collision, Colesville Road and Georgia Avenue, Engine 19, Ambulance 19.").await, Some(id));
+    assert_eq!(r.say(120, DISPATCH, CONSOLE, "Rescue Squad 742, respond to the collision with injuries, Georgia Avenue and Colesville Road.").await, Some(id));
+    assert_eq!(r.say(150, POLICE, CONSOLE, "Charles 34, accident with injuries, Georgia Avenue and Colesville Road.").await, Some(id));
+    assert_eq!(r.incident(id).units.len(), 4);
+    // Another address is another incident, also for the same kind of thing.
+    let other = r.say(200, DISPATCH, CONSOLE, "Personal injury collision, Veirs Mill Road at Randolph Road, Engine 21.").await.unwrap();
+    assert_ne!(id, other);
+    // Two flats in one building.
+    let a = r.say(300, DISPATCH, CONSOLE, "Medic 40, chest pain, 900 Thayer Avenue, apartment 204.").await.unwrap();
+    let b = r.say(360, DISPATCH, CONSOLE, "Medic 41, chest pain, 900 Thayer Avenue, apartment 512.").await.unwrap();
+    assert_ne!(a, b);
+}
+
+#[tokio::test]
+async fn an_address_that_went_cold_starts_afresh() {
+    let r = Radio::new(None);
+    let first = r.say(0, DISPATCH, CONSOLE, CHEST).await.unwrap();
+    // Nobody was heard to clear, so it is still open when other units are sent there.
+    let second = r.say(40 * 60, DISPATCH, CONSOLE, "Engine 7, Medic 40, respond to 12401 Georgia Avenue for the chest pain.").await.unwrap();
+    assert_ne!(first, second);
+    // More units for a job that is still being talked about stay with it.
+    let fire = r.say(3000, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    for t in 1..=5 {
+        assert_eq!(r.say(3000 + t * 600, TAC, 101, "Engine 74, still working on it.").await, Some(fire));
+    }
+    assert_eq!(r.say(6060, DISPATCH, CONSOLE, "Engine 21, respond to 8630 Fenton Street for the house fire.").await, Some(fire));
+}
+
+#[tokio::test]
+async fn only_the_dispatcher_raises_priority() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Ambulance 19, sick person, 51 University Boulevard.").await.unwrap();
+    assert_eq!(r.incident(id).priority, Priority::P3);
+    r.say(200, DISPATCH, 119, "Ambulance 19 on scene, priority one, start a medic.").await;
+    assert_eq!(r.incident(id).priority, Priority::P3);
+    assert_eq!(r.say(230, DISPATCH, CONSOLE, "Medic 19, respond to 51 University Boulevard, cardiac arrest, CPR in progress.").await, Some(id));
+    let i = r.incident(id);
+    assert_eq!((i.priority, i.incident_type.as_str()), (Priority::P1, "Cardiac arrest"));
+}
+
+#[tokio::test]
+async fn quiet_incidents_close_and_come_back() {
+    let r = Radio::new(None);
+    let alarm = r.say(0, DISPATCH, CONSOLE, "Engine 5, fire alarm, 4511 Walsh Street.").await.unwrap();
+    let fire = r.say(30, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.wait_until(29 * 60).await;
+    assert_eq!(r.open().len(), 2);
+    r.wait_until(31 * 60).await;
+    assert_eq!(r.incident(alarm).close_reason.as_deref(), Some("quiet"));
+    assert_eq!(r.unit("E5").status, UnitStatus::Unknown, "nobody said it was free");
+    assert_eq!(r.incident(fire).closed_at, None, "serious ones stay longer");
+    // The unit's late "clear" belongs to the quiet one, without opening it.
+    assert_eq!(r.say(32 * 60, DISPATCH, 105, "Engine 5 is available.").await, Some(alarm));
+    assert!(r.incident(alarm).closed_at.is_some());
+    assert_eq!(r.say(50 * 60, DISPATCH, CONSOLE, "Engine 5, fire alarm again, 4511 Walsh Street.").await, Some(alarm));
+    assert_eq!((r.incident(alarm).closed_at, r.unit("E5").incident_id), (None, Some(alarm)));
+}
+
+#[tokio::test]
+async fn old_recordings_open_nothing() {
+    let r = Radio::new(None);
+    let late = r.t0 + 3 * 3_600_000;
+    assert_eq!(r.say_late(r.t0, late, DISPATCH, CONSOLE, FIRE, |_| {}).await, None);
+    assert!(r.open().is_empty());
+    // Heard out of order: a newer status stands.
+    let id = r.say(100, DISPATCH, CONSOLE, CHEST).await;
+    r.say(400, DISPATCH, 131, "Medic 31 on scene.").await;
+    r.say(200, DISPATCH, 131, "Medic 31 responding.").await;
+    assert_eq!((r.unit("M31").status, r.unit("M31").incident_id), (UnitStatus::OnScene, id));
+}
+
+#[tokio::test]
+async fn where_units_are_comes_from_evidence() {
+    let r = Radio::new(None);
+    r.say(0, POLICE, 334, "Charles 34, show me en route to 12401 Georgia Avenue.").await;
+    assert!(r.unit("C-34").lat.is_none());
+    r.say(100, POLICE, 334, "Charles 34, I'm out with a disabled vehicle, Veirs Mill Road at Randolph Road.").await;
+    let u = r.unit("C-34");
+    assert_eq!(u.loc_source.as_deref(), Some("spoken"));
+    assert!((u.lat.unwrap() - 39.0570).abs() < 1e-6);
+    r.say_with(110, POLICE, 334, "Copy.", |c| { c.sources[0].lat = Some(39.1); c.sources[0].lon = Some(-77.1) }).await;
+    let u = r.unit("C-34");
+    assert_eq!((u.loc_source.as_deref(), u.lat), (Some("gps"), Some(39.1)));
+    assert_eq!(r.count("SELECT COUNT(*) FROM unit_track"), 2);
+    // Radio lists that name the unit.
+    r.say_with(200, DISPATCH, 4242, "Okay, we're clear.", |c| c.sources[0].alias = Some("E 74".into())).await;
+    assert_eq!(r.unit("E74").radio_ids, [4242]);
+}
+
+#[tokio::test]
+async fn a_corrected_pin_takes_the_incident_with_it() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, CHEST).await.unwrap();
+    let placed: Vec<i64> = r.db.read(|c| Ok(c.prepare("SELECT id FROM calls WHERE placement IS NOT NULL")?.query_map([], |x| x.get(0))?.collect::<rusqlite::Result<_>>()?)).unwrap();
+    let call = placed[0];
+    let pin = |r: &Radio, id: i64| r.db.read(|c| db::call(c, id)).unwrap().unwrap().placement;
+    // The same words again on the working channel, so a second call has the wrong pin.
+    r.sql(&format!("INSERT INTO calls(system_id,tgid,started_at,received_at,kind,lat,lon,placement,incident_id) SELECT system_id,2,started_at+1,received_at,kind,lat,lon,placement,{id} FROM calls WHERE id={call}"));
+    let twin: i64 = r.db.read(|c| Ok(c.query_row("SELECT MAX(id) FROM calls", [], |x| x.get(0))?)).unwrap();
+    let was = pin(&r, call);
+    let right = Placement { lat: 39.2, lon: -77.2, label: "12 Made Up Ln".into(), confidence: 1.0, method: GeoMethod::Manual, ..Default::default() };
+    let put = |p: &Placement| r.sql(&format!("UPDATE calls SET lat={},lon={},placement='{}' WHERE id={call}", p.lat, p.lon, serde_json::to_string(p).unwrap()));
+    put(&right);
+    r.cad.pin_moved(call, was, "sam").await.unwrap();
+    let i = r.incident(id);
+    assert_eq!((i.address.as_deref(), i.placement.map(|p| p.lat)), (Some("12 Made Up Ln"), Some(39.2)));
+    assert_eq!(pin(&r, twin).map(|p| p.lat), Some(39.2), "the other call had the same wrong pin");
+
+    // One about somewhere else leaves the scene alone.
+    let hospital = Placement { lat: 39.4, lon: -77.4, ..right.clone() };
+    put(&Placement { lat: 39.3, lon: -77.3, ..right.clone() });
+    r.cad.pin_moved(call, Some(hospital), "sam").await.unwrap();
+    assert_eq!(r.incident(id).placement.map(|p| p.lat), Some(39.2));
+
+    // Taken away again.
+    put(&right);
+    let was = pin(&r, call);
+    r.sql(&format!("UPDATE calls SET lat=NULL,lon=NULL,placement=NULL WHERE id={call}"));
+    r.cad.pin_moved(call, was, "sam").await.unwrap();
+    assert!(r.incident(id).placement.is_none());
+}
+
+#[tokio::test]
+async fn units_are_put_right_by_hand() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, CHEST).await.unwrap();
+    let on = |r: &Radio, name: &str| r.incident(id).units.into_iter().find(|u| u.name == name);
+    let e19 = r.unit("E19").id;
+    let set = |unit_id, status| CrewEdit { unit_id: Some(unit_id), status: Some(status), ..Default::default() };
+
+    r.cad.crew(id, CrewEdit { name: Some("Truck 12".into()), ..Default::default() }, "sam").await.unwrap();
+    assert_eq!((on(&r, "Truck 12").unwrap().status, r.unit("T12").incident_id), (UnitStatus::Dispatched, Some(id)));
+    assert!(r.unit("T12").dest_lat.is_some(), "it heads there like any other");
+    r.cad.crew(id, set(e19, UnitStatus::OnScene), "sam").await.unwrap();
+    assert!(on(&r, "Engine 19").unwrap().on_scene_at.is_some() && r.unit("E19").lat.is_some() && r.incident(id).status == IncidentStatus::OnScene);
+    r.cad.crew(id, set(e19, UnitStatus::EnRoute), "sam").await.unwrap();
+    assert!(on(&r, "Engine 19").unwrap().on_scene_at.is_none(), "it wasn't there after all");
+    r.cad.crew(id, set(e19, UnitStatus::Available), "sam").await.unwrap();
+    assert!(on(&r, "Engine 19").unwrap().cleared_at.is_some() && r.unit("E19").incident_id.is_none());
+
+    let m31 = r.unit("M31").id;
+    r.cad.crew(id, CrewEdit { unit_id: Some(m31), remove: true, ..Default::default() }, "sam").await.unwrap();
+    assert!(on(&r, "Medic 31").is_none() && r.unit("M31").incident_id.is_none());
+    assert!(r.cad.crew(id, CrewEdit { unit_id: Some(m31), remove: true, ..Default::default() }, "sam").await.is_err(), "it's gone already");
+    assert!(r.cad.crew(id, CrewEdit { name: Some("somebody".into()), ..Default::default() }, "sam").await.is_err());
+
+    // Over: the record can be put right, and nobody is sent anywhere by it.
+    r.cad.edit(id, IncidentEdit { close: Some(true), ..Default::default() }, "sam").await.unwrap();
+    r.cad.crew(id, set(m31, UnitStatus::OnScene), "sam").await.unwrap();
+    assert!(on(&r, "Medic 31").unwrap().cleared_at.is_some() && r.unit("M31").incident_id.is_none() && r.incident(id).closed_at.is_some());
+}
+
+#[tokio::test]
+async fn edits_stick() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, CHEST).await.unwrap();
+    let e: IncidentEdit = serde_json::from_str(r#"{"incidentType":"Fall","priority":"p4","lat":39.5,"lon":-77.5,"address":"Behind the barn"}"#).unwrap();
+    let i = r.cad.edit(id, e, "sam").await.unwrap();
+    assert_eq!((i.incident_type.as_str(), i.priority, i.address.as_deref()), ("Fall", Priority::P4, Some("Behind the barn")));
+    r.say(60, DISPATCH, CONSOLE, "Medic 40, cardiac arrest, 12401 Georgia Avenue, Medic 31.").await;
+    let i = r.incident(id);
+    assert_eq!((i.incident_type.as_str(), i.priority, i.address.as_deref()), ("Fall", Priority::P4, Some("Behind the barn")));
+    assert!((r.unit("M31").dest_lat.unwrap() - 39.5).abs() < 1e-9, "units head for the corrected place");
+    assert!(r.cad.edit(id, IncidentEdit { lat: Some(200.0), lon: Some(0.0), ..Default::default() }, "sam").await.is_err());
+    assert!(r.cad.edit(id, IncidentEdit { lat: Some(1.0), ..Default::default() }, "sam").await.is_err());
+    r.cad.edit(id, IncidentEdit { pinned: Some(true), ..Default::default() }, "sam").await.unwrap();
+    r.wait_until(400_000).await;
+    assert_eq!(r.incident(id).closed_at, None, "kept open by hand");
+    r.cad.edit(id, IncidentEdit { close: Some(true), ..Default::default() }, "sam").await.unwrap();
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("manual"));
+    r.cad.edit(id, IncidentEdit { reopen: Some(true), status: Some(IncidentStatus::OnScene), ..Default::default() }, "sam").await.unwrap();
+    assert_eq!(r.incident(id).status, IncidentStatus::OnScene);
+    r.check("edits");
+}
+
+#[tokio::test]
+async fn merging_and_moving() {
+    let mut r = Radio::new(None);
+    let a = r.say(0, DISPATCH, CONSOLE, CHEST).await.unwrap();
+    let b = r.say(100, DISPATCH, CONSOLE, "Engine 5, fire alarm, 4511 Walsh Street.").await.unwrap();
+    while r.events.try_recv().is_ok() {}
+    let i = r.cad.merge(b, a, "sam").await.unwrap();
+    assert_eq!((i.call_count, i.units.len(), r.unit("E5").incident_id), (2, 3, Some(a)));
+    r.check("merge");
+    let mut removed = vec![];
+    while let Ok(e) = r.events.try_recv() {
+        if let Event::IncidentRemoved { id } = e { removed.push(id) }
+    }
+    assert_eq!(removed, [b]);
+    assert!(r.cad.merge(a, a, "sam").await.is_err() && r.cad.merge(b, a, "sam").await.is_err());
+    let c = r.say(200, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    let call = r.count("SELECT MIN(id) FROM calls");
+    r.cad.move_call(call, Some(c), "sam").await.unwrap();
+    assert_eq!((r.incident(a).call_count, r.incident(c).call_count), (1, 2));
+    r.cad.move_call(call, None, "sam").await.unwrap();
+    assert_eq!(r.incident(c).call_count, 1);
+    assert!(r.cad.move_call(call, Some(9999), "sam").await.is_err());
+}
+
+struct Fixed(Mutex<Vec<(String, usize)>>, Option<usize>);
+#[async_trait::async_trait]
+impl Judge for Fixed {
+    async fn same_incident(&self, call: &str, candidates: &[String]) -> anyhow::Result<Option<usize>> {
+        self.0.lock().unwrap().push((call.into(), candidates.len()));
+        if self.1 == Some(99) { anyhow::bail!("no AI") }
+        Ok(self.1)
+    }
+}
+
+#[tokio::test]
+async fn the_judge_is_asked_only_when_unclear() {
+    for (answer, joins) in [(Some(0), true), (None, false), (Some(99), false), (Some(7), false)] {
+        let j = Arc::new(Fixed(Mutex::default(), answer));
+        let r = Radio::new(Some(j.clone()));
+        let id = r.say(0, DISPATCH, CONSOLE, CHEST).await.unwrap();
+        r.say(30, DISPATCH, 131, "Medic 31 responding.").await;
+        r.say(40, DISPATCH, CONSOLE, FIRE).await;
+        assert!(j.0.lock().unwrap().is_empty());
+        // Something else at the same address, from other units.
+        let got = r.say(1300, DISPATCH, CONSOLE, "Engine 7, fire alarm, 12401 Georgia Avenue.").await;
+        assert_eq!(j.0.lock().unwrap().len(), 1);
+        assert_eq!(got == Some(id), joins, "{answer:?}");
+    }
+}
+
+#[tokio::test]
+async fn several_calls_in_one_breath() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Engine 5, fire alarm, 4511 Walsh Street, pull station. Ambulance 741, sick person, 900 Thayer Avenue.").await.unwrap();
+    let open = r.open();
+    assert_eq!(open.len(), 2);
+    assert_eq!((open[0].id, open[0].units.len(), open[1].units.len()), (id, 1, 1));
+    assert_eq!(open[1].incident_type, "Sick or injured person");
+    // The second one is followed up like any other.
+    assert_eq!(r.say(20, DISPATCH, 141, "Ambulance 741 responding.").await, Some(open[1].id));
+}
+
+/// A night in Montgomery County: all fire incidents share one working channel, and many words are misheard.
+#[tokio::test]
+async fn misheard_units_and_a_shared_channel() {
+    let r = Radio::new(None);
+    r.sql("INSERT INTO talkgroups(system_id,tgid,label,name,service,role) VALUES(1,20,'7A1 Ops 1','7A1 Ops 1','fire','tactical'),(1,21,'7H2 CNSLT 1','7H2 Consult 1','ems','hospital')");
+    let mut ids = vec![];
+    for (n, street) in ["12401 Georgia Avenue", "8630 Fenton Street", "900 Thayer Avenue"].iter().enumerate() {
+        ids.push(r.say(n as i64 * 100, DISPATCH, CONSOLE, &format!("{street}, chest pain, Medic 7{n}1, Ambulance 7{n}1, respond on 7 Alpha 1.")).await.unwrap());
+    }
+    let named = |n: &str| r.db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM units WHERE name=?1", [n], |x| x.get::<_, i64>(0))?)).unwrap();
+    // The dispatcher's desk is on every incident, so what it says belongs to none by that alone.
+    let desk = |c: &mut sm_core::Call| c.sources.iter_mut().for_each(|s| s.alias = Some("CAD 067 PSCC".into()));
+    assert_eq!(r.say_with(400, 20, 67, "Medic 701 on scene.", desk).await, Some(ids[0]));
+    assert_eq!(r.say_with(500, 20, 67, "I don't know if I can see anything.", desk).await, None);
+    // Channels, apartments and words that were never units.
+    r.say(600, 21, 0, "Hotel 2, Hotel 2.").await;
+    r.say(610, 20, 0, "Response check, Unit 655.").await;
+    r.say(620, 20, 0, "Omega 955 on scene.").await;
+    assert_eq!((named("Hotel 2"), named("Unit 655"), named("Omega 955")), (0, 0, 0));
+    // The first digit is lost: one ambulance here ends in 11, so it is that one, and no "Ambulance 11" appears.
+    for n in 0..9 {
+        r.say(630 + n, 20, 0, &format!("Engine 75{n} and Truck 75{n} on scene.")).await;
+    }
+    r.say(640, 20, 0, "Ambulance 11 on scene.").await;
+    assert_eq!((named("Ambulance 11"), r.unit("AMB711").status), (0, UnitStatus::OnScene));
+    // Nobody is on the way for over an hour.
+    r.wait_until(200 + 65 * 60).await;
+    let i = r.incident(ids[2]);
+    assert!(i.units.iter().all(|u| u.cleared_at.is_some()), "{:?}", i.units);
+    assert_eq!((r.unit("AMB721").status, r.unit("AMB721").dest_label), (UnitStatus::Unknown, None));
+}
+
+/// The dispatcher sends two crews to two places in one transmission.
+#[tokio::test]
+async fn both_incidents_of_a_double_dispatch_can_be_seen_and_heard() {
+    let r = Radio::new(None);
+    let first = r.say(0, DISPATCH, CONSOLE, "100 Marigold Lane, Cross Street, Tanner Court, injured person from a fall, Ambulance 715, proceed 7A1, Box Area 24-4. \
+        108 Lincoln Avenue, Cross Street, Center Avenue, sick person, Ambulance 702, proceed 7A1, Box Area 26.").await.unwrap();
+    let open = r.db.read(|c| sm_core::db::incidents(c, "WHERE i.closed_at IS NULL ORDER BY i.id", &[])).unwrap();
+    assert_eq!(open.iter().map(|i| (i.call_count, i.units.len())).collect::<Vec<_>>(), [(1, 1), (1, 1)], "{open:?}");
+    assert!(open[0].id == first && open[1].address.as_deref().is_some_and(|a| a.contains("Lincoln")));
+}
+
+#[tokio::test]
+async fn chatter_does_not_keep_an_incident_going() {
+    let r = Radio::new(None);
+    let id = r.say(0, TAC, CONSOLE, "Crash, respond to 8630 Fenton Street, two vehicles.").await;
+    assert!(id.is_some());
+    // Right after it, a word without a name is about it.
+    assert_eq!(r.say(120, TAC, 0, "Stand by.").await, id);
+    // Every few minutes somebody says something. None of it is about the crash.
+    for (n, words) in ["Good morning.", "Sleep tight.", "Thank you, I got it.", "Go ahead."].iter().enumerate() {
+        assert_eq!(r.say(300 + 180 * n as i64, TAC, 0, words).await, None, "{words}");
+    }
+}
+
+/// The unit read the address back and the street was misheard: the number and the moment give it away.
+#[tokio::test]
+async fn the_same_number_on_a_misheard_street_is_the_same_call() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Engine 19, respond to 1957 Middlebridge Drive for the injured person from a fall.").await.unwrap();
+    assert_eq!(r.say(50, TAC, 777, "Responding to an injured person, 1957 Little River Road.").await, Some(id));
+    assert_eq!(r.say(60, DISPATCH, CONSOLE, "Engine 74, respond to 1957 Little River Road for the injured person from a fall.").await, Some(id), "sent again");
+    assert_ne!(r.say(80, DISPATCH, CONSOLE, "Medic 31, respond to 2210 Little River Road for the injured person from a fall.").await, Some(id), "another number is another call");
+    assert_ne!(r.say(3000, DISPATCH, CONSOLE, "Medic 25, respond to 1957 Little River Road for the chest pain.").await, Some(id), "much later is another call");
+}
+
+/// "Paramedic 716" right after Paramedic Engine 716 was sent is that engine, not one more crew.
+#[tokio::test]
+async fn a_paramedic_engine_said_short() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Paramedic Engine 716, respond to 8630 Fenton Street for the chest pain.").await.unwrap();
+    assert_eq!(r.say(30, TAC, 777, "Paramedic 716 responding.").await, Some(id));
+    let i = r.incident(id);
+    assert_eq!(i.units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["Paramedic Engine 716"]);
+    assert_eq!(r.unit("E716").status, UnitStatus::EnRoute);
+}
+
+/// The radio list says who a radio belongs to, until the crew says otherwise.
+#[tokio::test]
+async fn radios_change_hands() {
+    let r = Radio::new(None);
+    let listed = |c: &mut sm_core::Call| c.sources[0].alias = Some("E 851 OIC".into());
+    let unit = || r.db.read(|c| Ok(c.query_row("SELECT u.key FROM radios r JOIN units u ON u.id=r.unit_id WHERE radio_id=4851", [], |x| x.get::<_, String>(0))?)).unwrap();
+    r.say_with(0, TAC, 4851, "Engine 851 responding.", listed).await;
+    assert_eq!(unit(), "E851");
+    // One odd name is a slip of the tongue or of the ear.
+    r.say_with(60, TAC, 4851, "Engine 822 on scene.", listed).await;
+    r.say_with(90, TAC, 4851, "We're ready for water.", listed).await;
+    assert_eq!(unit(), "E851");
+    for t in [120, 180, 240] {
+        r.say_with(t, TAC, 4851, "Engine 822 on scene.", listed).await;
+    }
+    assert_eq!(unit(), "E822");
+    r.say_with(300, TAC, 4851, "We're ready for water.", listed).await;
+    assert_eq!(unit(), "E822", "the list doesn't know better");
+    // Next shift the list counts again.
+    r.say_with(20 * 3600, TAC, 4851, "Radio check.", listed).await;
+    assert_eq!(unit(), "E851");
+}
+
+#[tokio::test]
+async fn one_crew_with_two_names() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "House fire, 8630 Fenton Street, Engine 814, Rescue Squad 814, Battalion Chief 884.").await;
+    for (radio, alias, key) in [(1, "SQ 814 OIC_N", "RS814"), (2, "CHIEF 884", "BC884")] {
+        assert_eq!(r.say_with(100 + radio, TAC, radio, "We're on scene.", |c| c.sources[0].alias = Some(alias.into())).await, id, "{alias}");
+        assert_eq!(r.unit(key).radio_ids, [radio]);
+    }
+    assert_eq!(r.count("SELECT COUNT(*) FROM units"), 3);
+    // The fuller name comes later.
+    r.say_with(200, TAC, 3, "Radio check.", |c| c.sources[0].alias = Some("SQ 806".into())).await;
+    r.say(300, DISPATCH, CONSOLE, "House fire, 900 Thayer Avenue, Rescue Squad 806.").await;
+    assert_eq!((r.unit("RS806").name.as_str(), r.unit("RS806").radio_ids.as_slice()), ("Rescue Squad 806", [3].as_slice()));
+}
+
+#[tokio::test]
+async fn a_garbled_name_goes_by_the_radio() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Engine 851, chest pain, 900 Thayer Avenue.").await;
+    assert_eq!(r.say_with(60, TAC, 4851, "Engine 81 on scene.", |c| c.sources[0].alias = Some("E 851 OIC".into())).await, id);
+    assert_eq!((r.unit("E851").status, r.count("SELECT COUNT(*) FROM units")), (UnitStatus::OnScene, 1));
+}
+
+#[tokio::test]
+async fn learning_from_a_conversation() {
+    let r = Radio::new(None);
+    r.say(0, DISPATCH, CONSOLE, "Medic 832, chest pain, 900 Thayer Avenue.").await;
+    let talk = |said: &'static str| move |c: &mut sm_core::Call| {
+        c.sources.push(sm_core::CallSource { radio_id: CONSOLE, ..c.sources[0].clone() });
+        c.segments = vec![sm_core::Segment { text: said.into(), radio_id: Some(31401), ..Default::default() }, sm_core::Segment { text: "Copy.".into(), radio_id: Some(CONSOLE), ..Default::default() }];
+    };
+    let known = || r.count("SELECT COUNT(*) FROM radios WHERE radio_id=31401 AND unit_id IS NOT NULL AND unit_confidence>=0.5");
+    r.say_with(60, TAC, 31401, "Medic 832 on scene. Copy.", talk("Medic 832 on scene.")).await;
+    assert_eq!(known(), 0, "once may be somebody calling them");
+    r.say_with(200, TAC, 31401, "Medic 832 on scene. Copy.", talk("Medic 832 on scene.")).await;
+    assert_eq!(known(), 1);
+}
+
+#[tokio::test]
+async fn another_address_is_no_answer() {
+    let r = Radio::new(None);
+    let first = r.say(0, POLICE, CONSOLE, "Baker 4, check on the welfare, Georgia Avenue and Colesville Road.").await.unwrap();
+    // Somebody else, about something else, half a minute later.
+    assert_eq!(r.say(30, POLICE, 700, "I'll be at 4511 Walsh Street, suspicious vehicle.").await, None);
+    // The officer names a street in passing.
+    r.say(40, POLICE, 704, "Baker 4 en route.").await;
+    r.say(400, POLICE, 704, "Baker 4, he was last seen at 900 Thayer Avenue.").await;
+    assert_eq!(r.incident(first).address.as_deref(), Some("Georgia Avenue and Colesville"));
+}
+
+#[tokio::test]
+async fn what_crews_report_along_the_way() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Fire alarm, 8630 Fenton Street, Engine 74.").await.unwrap();
+    r.say(100, DISPATCH, CONSOLE, "House fire, 8630 Fenton Street, Truck 12.").await;
+    assert_eq!(r.incident(id).summary.as_deref(), Some("Structure fire at 8630 Fenton Street"), "the note keeps up with the kind");
+    r.say(200, TAC, 101, "Engine 74 responding.").await;
+    // Whoever describes the building is there.
+    assert_eq!(r.say(300, TAC, 101, "Two story house, smoke showing.").await, Some(id));
+    assert_eq!(r.unit("E74").status, UnitStatus::OnScene);
+    r.say(500, TAC, 101, "Engine 74, fire is knocked down, primary is negative.").await;
+    r.say(520, TAC, 101, "Engine 74, again, the primary is negative. Is the fire out?").await;
+    assert_eq!(r.incident(id).progress, ["Smoke showing", "Fire knocked down", "First search clear"]);
+    r.say(600, TAC, 101, "Engine 74, mark the fire under control.").await;
+    let i = r.incident(id);
+    assert_eq!((i.status, i.status_at), (IncidentStatus::UnderControl, Some(r.t0 + 500_000)), "knocked down already counted");
+}
+
+#[tokio::test]
+async fn two_counties_on_one_call() {
+    let r = Radio::new(None);
+    let next = r.neighbour();
+    let home = r.tune(next);
+    // Theirs is misheard, but the map put both at the same house.
+    let id = r.say(0, DISPATCH, CONSOLE, "3120 Perchman Drive, injured person from a fall, Engine 841, Medic 712.").await.unwrap();
+    r.tune(home);
+    assert_eq!(r.say(60, DISPATCH, CONSOLE, "3120 Birchmont Drive, injured person from a fall, Medic 712, respond on 8 Alpha 1.").await, Some(id));
+    let names = || { let mut n: Vec<_> = r.incident(id).units.into_iter().map(|u| u.name).collect(); n.sort(); n };
+    assert_eq!(names(), ["Engine 841", "Medic 712"], "one crew, whoever names it");
+    // Heard at home and on the neighbours' channel, it is still the same crew.
+    assert_eq!(r.say(90, DISPATCH, 712, "Medic 712 responding.").await, Some(id));
+    r.tune(next);
+    assert_eq!(r.say(300, TAC, 9712, "Medic 712 on scene.").await, Some(id));
+    // The channel both were told to use is this incident's, though home named it.
+    assert_eq!(r.say(400, TAC, 555, "Patient is conscious, we need a hand with the stairs.").await, Some(id));
+    r.tune(home);
+    r.say(900, DISPATCH, 712, "Medic 712 transporting one to Holy Cross Hospital.").await;
+    let medic = r.incident(id).units.into_iter().find(|u| u.name == "Medic 712").unwrap();
+    assert_eq!(medic.status, UnitStatus::Transporting);
+    assert!(medic.en_route_at < medic.on_scene_at && medic.on_scene_at < medic.transporting_at);
+    assert_eq!(names().len(), 2);
+}
+
+#[tokio::test]
+async fn counties_with_the_same_unit_numbers_stay_apart() {
+    let r = Radio::new(None);
+    let next = r.neighbour();
+    let fire = r.say(0, DISPATCH, CONSOLE, "Box alarm, house fire, 8630 Fenton Street. Engine 74, Truck 12.").await.unwrap();
+    let home = r.tune(next);
+    let fall = r.say(30, DISPATCH, CONSOLE, "3120 Birchmont Drive, injured person from a fall, Engine 74.").await.unwrap();
+    assert_ne!(fire, fall);
+    assert_eq!(r.say(60, DISPATCH, 74, "Engine 74 on scene.").await, Some(fall));
+    r.tune(home);
+    assert_eq!(r.say(80, DISPATCH, 101, "Engine 74 responding.").await, Some(fire));
+    assert_eq!((r.incident(fire).units.len(), r.incident(fall).units.len()), (2, 1));
+}
+
+#[tokio::test]
+async fn a_second_alarm_next_door_is_the_same_fire() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "7171 Sample School Road, mutual aid to Howard County, house fire, Tanker 704.").await.unwrap();
+    assert_eq!(r.say(700, DISPATCH, CONSOLE, "7167 Sample School Road, mutual aid to Howard County, second alarm on the house fire, Engine 715.").await, Some(id));
+    // Two people ill in one street are two calls.
+    let ill = r.say(710, DISPATCH, CONSOLE, "2210 Bel Pre Road, chest pain, Medic 25.").await.unwrap();
+    assert_ne!(r.say(800, DISPATCH, CONSOLE, "2214 Bel Pre Road, chest pain, Medic 31.").await, Some(ill));
+}
+
+#[tokio::test]
+async fn crews_that_press_buttons_still_give_it_away() {
+    let r = Radio::new(None);
+    r.sql("INSERT INTO talkgroups(system_id,tgid,label,service,role) SELECT id,40,'EMRC','ems','hospital' FROM systems");
+    let id = r.say(0, DISPATCH, CONSOLE, "12401 Georgia Avenue, chest pain, Engine 719, Ambulance 731.").await.unwrap();
+    assert_eq!(r.say(420, TAC, 7310, "Ambulance 731, patient side.").await, Some(id));
+    assert_eq!(r.unit("AMB731").status, UnitStatus::OnScene);
+    // Nobody says "transporting", but the hospital is told who is coming.
+    assert_eq!(r.say(1500, 40, 7310, "EMRC, EMRC, Ambulance 731 requesting a consult with Suburban.").await, Some(id));
+    assert_eq!(r.unit("AMB731").status, UnitStatus::Transporting);
+    // An engine's crew riding along doesn't make the engine an ambulance.
+    r.say(1510, 40, 7190, "Engine 719, we have a 60 year old male.").await;
+    assert_eq!(r.unit("E719").status, UnitStatus::Dispatched);
+    r.say(1800, DISPATCH, CONSOLE, "Okay, 719, 731, you've been placed in service.").await;
+    assert!(r.incident(id).units.iter().all(|u| u.cleared_at.is_some()), "{:?}", r.incident(id).units);
+}
+
+#[tokio::test]
+async fn one_crew_clears_and_the_rest_go_quietly() {
+    let r = Radio::new(None);
+    let fire = r.say(0, DISPATCH, CONSOLE, FIRE.trim_end_matches(", Medic 25, Battalion Chief 704.")).await.unwrap();
+    let fall = r.say(60, DISPATCH, CONSOLE, "3120 Birchmont Drive, injured person from a fall, Engine 19, Medic 31.").await.unwrap();
+    r.say(600, DISPATCH, 101, "Engine 74 is in service.").await;
+    r.say(610, DISPATCH, 119, "Engine 19 is in service.").await;
+    // The others still talk, so they are still there.
+    assert_eq!(r.say(1000, TAC, 112, "Truck 12 is still on scene.").await, Some(fire));
+    r.wait_until(1300).await;
+    assert_eq!(r.incident(fire).closed_at, None);
+    r.wait_until(1700).await;
+    let i = r.incident(fire);
+    assert_eq!((i.close_reason.as_deref(), r.unit("T12").status), (Some("quiet"), UnitStatus::Unknown), "a guess isn't told as heard");
+    // The medic may well be with the patient.
+    assert_eq!(r.incident(fall).closed_at, None);
+}
+
+/// The county's list still has the old channel of the same name. Crews are sent to the one that is in use,
+/// and once several incidents were, chatter there without a name or a place is nobody's.
+#[tokio::test]
+async fn two_channels_with_one_name() {
+    let r = Radio::new(None);
+    r.sql("INSERT INTO talkgroups(system_id,tgid,label,name,service,role) VALUES(1,20,'7A1 Ops 1','7A1 Ops 1','fire','tactical'),(1,22,'7A1 Ops 1','7A1 Ops 1 (North)','fire','tactical')");
+    r.say(0, 22, 0, "Radio check.").await;
+    let mut ids = vec![];
+    for (n, street) in ["12401 Georgia Avenue", "8630 Fenton Street", "900 Thayer Avenue"].iter().enumerate() {
+        ids.push(r.say(100 + n as i64 * 100, DISPATCH, CONSOLE, &format!("{street}, chest pain, Medic 7{n}1, Ambulance 7{n}1, respond on 7 Alpha 1.")).await.unwrap());
+    }
+    assert_eq!(r.count("SELECT COUNT(*) FROM incidents WHERE json_extract(state,'$.given[1]')=22"), 3);
+    assert_eq!(r.say(420, 22, 0, "Medic 721 on scene.").await, Some(ids[2]));
+    assert_eq!(r.say(460, 22, 0, "I can see what's in it.").await, None);
+}
+
+#[tokio::test]
+async fn read_out_again_on_the_working_channel() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "2210 Bel Pre Road, Unit No. 3, cardiac arrest, ALS2, Paramedic Engine 719, Ambulance 742, EMS 701.").await.unwrap();
+    assert_eq!(r.say(118, TAC, CONSOLE, "ALS 742 Bravo, EMS 701, responding cardiac arrest ALS 2, 2210 Bel Pre Road, Unit Number 3.").await, Some(id));
+    // The flat misheard, the crews the same.
+    assert_eq!(r.say(150, TAC, CONSOLE, "EMS 701, responding cardiac arrest, 2210 Bel Pre Road, Unit Number 8.").await, Some(id));
+    // A number half heard, but the map knew the house.
+    let fall = r.say(160, DISPATCH, CONSOLE, "3120 Birchmont Drive, injured person from a fall, Engine 19.").await.unwrap();
+    assert_eq!(r.say(260, TAC, CONSOLE, "Responding to the fall, 312 Birchmont Drive.").await, Some(fall));
+    for again in ["Responding, 31 pound, 20 Birchmont Drive.", "Responding to the fall, 3128 Birchmont Drive.", "Medical at 55 West Third Drive, 3120 Birchmont Drive."] {
+        assert_eq!(r.say(300, TAC, CONSOLE, again).await, Some(fall), "{again}");
+    }
+    // Another flat and another crew is another call.
+    assert_ne!(r.say(200, DISPATCH, CONSOLE, "2210 Bel Pre Road, Unit Number 12, chest pain, Medic 31.").await, Some(id));
+}
+
+#[tokio::test]
+async fn crews_repeating_a_dispatch_open_nothing_new() {
+    let r = Radio::new(None);
+    let crash = r.say(0, DISPATCH, CONSOLE, "Engine 19, Medic 31, respond to 12401 Georgia Avenue for the personal injury accident.").await.unwrap();
+    // The street came out as nonsense, but it is the same crew right after.
+    assert_eq!(r.say(60, TAC, 555, "Engine 19 respond to Tillery View Drive and Marigold Park Road for the personal injury accident.").await, Some(crash));
+    // Another crash for somebody else is its own.
+    let other = r.say(200, DISPATCH, CONSOLE, "Engine 74, respond to 8630 Fenton Street for the personal injury accident.").await;
+    assert!(other.is_some_and(|o| o != crash));
+}
+
+#[tokio::test]
+async fn a_crew_never_heard_from_doesnt_keep_an_urgent_call_open() {
+    let r = Radio::new(None);
+    let silent = r.say(0, DISPATCH, CONSOLE, "Ambulance 716, unconscious person, 4511 Walsh Street.").await.unwrap();
+    let talking = r.say(5, DISPATCH, CONSOLE, "Ambulance 742, unconscious person, 7101 Democracy Boulevard.").await.unwrap();
+    assert_eq!(r.incident(silent).priority, r.incident(talking).priority);
+    assert_eq!(r.say(60, DISPATCH, 742, "Ambulance 742 is on the scene.").await, Some(talking));
+    r.wait_until(29 * 60).await;
+    assert_eq!(r.incident(silent).closed_at, None);
+    r.wait_until(33 * 60).await;
+    assert_eq!(r.incident(silent).close_reason.as_deref(), Some("quiet"));
+    assert_eq!(r.incident(talking).closed_at, None, "somebody is known to be there");
+    // An hour later it would be about something else, but now they are still there.
+    assert_eq!(r.say(36 * 60, DISPATCH, 716, "Ambulance 716 is on the scene.").await, Some(silent));
+    let i = r.incident(silent);
+    assert_eq!((i.closed_at, i.status, i.units[0].cleared_at), (None, IncidentStatus::OnScene, None));
+}
+
+#[tokio::test]
+async fn a_crew_on_its_next_call_doesnt_bring_the_last_one_back() {
+    let r = Radio::new(None);
+    let first = r.say(0, DISPATCH, CONSOLE, "Ambulance 716, unconscious person, 4511 Walsh Street.").await.unwrap();
+    r.wait_until(33 * 60).await;
+    assert!(r.incident(first).closed_at.is_some());
+    let next = r.say(35 * 60, DISPATCH, CONSOLE, "Ambulance 716, chest pain, 7101 Democracy Boulevard.").await.unwrap();
+    assert_eq!(r.say(40 * 60, DISPATCH, 716, "Ambulance 716 is on the scene.").await, Some(next));
+    assert!(r.incident(first).closed_at.is_some());
+    // Nor does a word much later.
+    let r = Radio::new(None);
+    let old = r.say(0, DISPATCH, CONSOLE, "Ambulance 716, unconscious person, 4511 Walsh Street.").await.unwrap();
+    r.wait_until(33 * 60).await;
+    assert_eq!(r.say(70 * 60, DISPATCH, 716, "Ambulance 716 is on the scene.").await, None);
+    assert!(r.incident(old).closed_at.is_some());
+}
+
+#[tokio::test]
+async fn an_incident_nobody_is_known_to_be_on_doesnt_linger() {
+    let r = Radio::new(None);
+    let shots = r.say(0, POLICE, 700, "We've got shots fired at 4511 Walsh Street.").await.unwrap();
+    assert!(r.incident(shots).units.is_empty());
+    assert_eq!(r.say(60, POLICE, 700, "I'm on the way.").await, Some(shots), "right after, it is still about that");
+    // Long after, the same radio signs off. That is no news of the shots.
+    assert_eq!(r.say(25 * 60, POLICE, 700, "I'm out of service.").await, None);
+    r.wait_until(29 * 60).await;
+    assert_eq!(r.incident(shots).closed_at, None);
+    r.wait_until(32 * 60).await;
+    assert_eq!(r.incident(shots).close_reason.as_deref(), Some("quiet"));
+}
+
+/// An AI that answers the same each time, and remembers what it was asked.
+#[derive(Default)]
+struct Helper { note: Option<&'static str>, over: Option<&'static str>, same: bool, fails: bool, asked: Mutex<Vec<String>> }
+impl Helper {
+    fn times(&self, what: &str) -> usize {
+        self.asked.lock().unwrap().iter().filter(|a| a.starts_with(what)).count()
+    }
+    fn hear(&self, what: &str, story: &str) -> anyhow::Result<()> {
+        self.asked.lock().unwrap().push(format!("{what} {story}"));
+        anyhow::ensure!(!self.fails, "no AI");
+        Ok(())
+    }
+}
+#[async_trait::async_trait]
+impl Judge for Helper {
+    async fn same_incident(&self, _: &str, _: &[String]) -> anyhow::Result<Option<usize>> { Ok(None) }
+    fn is_ready(&self) -> bool { true }
+    async fn note(&self, story: &str) -> anyhow::Result<Option<String>> { self.hear("note", story)?; Ok(self.note.map(Into::into)) }
+    async fn is_over(&self, story: &str) -> anyhow::Result<Option<(i64, String)>> { self.hear("over", story)?; Ok(self.over.map(|w| (1, w.into()))) }
+    async fn same_event(&self, a: &str, b: &str) -> anyhow::Result<bool> { self.hear("same", &format!("{a} {b}"))?; Ok(self.same) }
+}
+
+#[tokio::test]
+async fn the_ai_writes_what_happened_until_a_person_does() {
+    let j = Arc::new(Helper { note: Some("House fire, now out."), ..Default::default() });
+    let r = Radio::new(Some(j.clone()));
+    let help = async |s: i64| r.cad.help(r.t0 + s * 1000).await.unwrap();
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    help(60).await;
+    assert_eq!(j.times("note"), 0, "one call says no more than the title");
+    r.say(70, DISPATCH, 174, "Engine 74 responding.").await;
+    help(75).await;
+    assert_eq!(j.times("note"), 0, "they are still talking");
+    help(120).await;
+    help(400).await;
+    assert_eq!(j.times("note"), 1, "nothing new was said since");
+    assert_eq!((r.incident(id).summary.as_deref(), r.incident(id).summary_by_ai), (Some("House fire, now out."), true));
+    r.cad.edit(id, IncidentEdit { summary: Some("Chimney fire".into()), ..Default::default() }, "sam").await.unwrap();
+    assert!(!r.incident(id).summary_by_ai);
+    r.say(500, DISPATCH, 174, "Engine 74 on scene.").await;
+    help(700).await;
+    assert_eq!((j.times("note"), r.incident(id).summary.as_deref()), (1, Some("Chimney fire")));
+}
+
+#[tokio::test]
+async fn the_ai_closes_what_sounds_finished_once_it_is_quiet() {
+    let j = Arc::new(Helper { over: Some("all units are clear"), ..Default::default() });
+    let r = Radio::new(Some(j.clone()));
+    let help = async |s: i64| r.cad.help(r.t0 + s * 1000).await.unwrap();
+    let kept = r.say(0, DISPATCH, CONSOLE, "Engine 7, fire alarm, 7101 Democracy Boulevard.").await.unwrap();
+    r.cad.edit(kept, IncidentEdit { pinned: Some(true), ..Default::default() }, "sam").await.unwrap();
+    let id = r.say(1, DISPATCH, CONSOLE, "Engine 5, fire alarm, 4511 Walsh Street.").await.unwrap();
+    r.say(20, DISPATCH, 105, "Engine 5 responding.").await;
+    help(500).await;
+    assert_eq!(j.times("over"), 0, "not quiet long enough");
+    help(950).await;
+    let i = r.incident(id);
+    assert_eq!((i.close_reason.as_deref(), r.incident(kept).closed_at), (Some("quiet"), None), "a pinned one stays");
+    assert_eq!(r.count("SELECT COUNT(*) FROM incident_events WHERE kind='closed' AND text LIKE 'AI:%all units are clear%'"), 1);
+    // A mistake puts itself right.
+    assert_eq!(r.say(1000, DISPATCH, CONSOLE, "Engine 5, fire alarm again, 4511 Walsh Street.").await, Some(id));
+    assert_eq!(r.incident(id).closed_at, None);
+}
+
+#[tokio::test]
+async fn nobody_is_asked_twice_whether_a_quiet_incident_is_over() {
+    let j = Arc::new(Helper::default());
+    let r = Radio::new(Some(j.clone()));
+    let id = r.say(0, DISPATCH, CONSOLE, "Engine 5, fire alarm, 4511 Walsh Street.").await.unwrap();
+    r.say(20, DISPATCH, 105, "Engine 5 responding.").await;
+    for s in [950, 970, 990] { r.cad.help(r.t0 + s * 1000).await.unwrap(); }
+    assert_eq!((j.times("over"), r.incident(id).closed_at), (1, None));
+    r.cfg.update(|c| c.cad.ai_close = false).unwrap();
+    r.say(1000, DISPATCH, 105, "Engine 5 on scene.").await;
+    r.cad.help(r.t0 + 2_000_000).await.unwrap();
+    assert_eq!(j.times("over"), 1, "switched off");
+}
+
+const TWICE: [&str; 2] = ["Engine 5, Truck 12, house fire, 8630 Fenton Street.", "Engine 19, fire alarm, 900 Thayer Avenue."];
+
+#[tokio::test]
+async fn incidents_listed_twice_are_pointed_out() {
+    let j = Arc::new(Helper { same: true, ..Default::default() });
+    let r = Radio::new(Some(j.clone()));
+    let help = async |s: i64| r.cad.help(r.t0 + s * 1000).await.unwrap();
+    let a = r.say(0, DISPATCH, CONSOLE, TWICE[0]).await.unwrap();
+    let b = r.say(60, DISPATCH, CONSOLE, TWICE[1]).await.unwrap();
+    let far = r.say(61, DISPATCH, CONSOLE, "Engine 31, house fire, 15 Oak Street.").await.unwrap();
+    help(90).await;
+    assert_eq!((r.incident(a).same_as, r.incident(b).same_as, r.incident(far).same_as), (Some(b), Some(a), None));
+    assert_eq!(j.times("same"), 1, "one that is miles away isn't asked about");
+    r.cad.edit(b, IncidentEdit { not_same: Some(a), ..Default::default() }, "sam").await.unwrap();
+    r.say(95, DISPATCH, 119, "Engine 19 responding.").await;
+    help(120).await;
+    assert_eq!((r.incident(a).same_as, r.incident(b).same_as, j.times("same")), (None, None, 1), "a person said no");
+}
+
+#[tokio::test]
+async fn incidents_listed_twice_are_merged_when_allowed() {
+    for by_hand in [false, true] {
+        let r = Radio::new(Some(Arc::new(Helper { same: true, ..Default::default() })));
+        r.cfg.update(|c| c.cad.ai_duplicates = "merge".into()).unwrap();
+        let a = r.say(0, DISPATCH, CONSOLE, TWICE[0]).await.unwrap();
+        let b = r.say(60, DISPATCH, CONSOLE, TWICE[1]).await.unwrap();
+        if by_hand {
+            r.cad.edit(b, IncidentEdit { priority: Some(Priority::P2), ..Default::default() }, "sam").await.unwrap();
+        }
+        r.cad.help(r.t0 + 90_000).await.unwrap();
+        assert_eq!(r.open().len(), if by_hand { 2 } else { 1 });
+        assert_eq!(r.incident(a).same_as, by_hand.then_some(b), "what a person worked on is only pointed out");
+        if !by_hand { assert_eq!((r.incident(a).units.len(), r.incident(b).close_reason.as_deref()), (3, Some("merged"))); }
+    }
+}
+
+#[tokio::test]
+async fn an_ai_that_fails_changes_nothing() {
+    let j = Arc::new(Helper { fails: true, ..Default::default() });
+    let r = Radio::new(Some(j.clone()));
+    let id = r.say(0, DISPATCH, CONSOLE, "Engine 5, fire alarm, 4511 Walsh Street.").await.unwrap();
+    r.say(20, DISPATCH, 105, "Engine 5 responding.").await;
+    for s in [950, 970] { r.cad.help(r.t0 + s * 1000).await.unwrap(); }
+    assert_eq!((j.times("over"), r.incident(id).closed_at), (2, None), "asked again once it may answer");
+}

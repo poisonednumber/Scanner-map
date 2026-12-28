@@ -1,0 +1,112 @@
+# Push a tag such as v3.0.0 and everything people install or update from is built and published.
+# Secrets: MINISIGN_KEY (secret key file). Variables: SM_UPDATE_PUBLIC_KEY, and optionally the
+# secret SM_RADIOREFERENCE_APP_KEY. See docs/RELEASING.md.
+name: Release
+on: { push: { tags: ["v3*", "v[4-9]*"] } }
+permissions: { contents: read }
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: npm ci && npm run check && npm test --if-present && npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v5
+        with: { name: web, path: web/dist }
+  test:
+    needs: web
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with: { name: web, path: web/dist }
+      - run: cargo test --workspace --locked --no-fail-fast
+  build:
+    needs: web
+    # Intel Macs are few and their build machines are the odd ones out: a problem there doesn't hold up everybody else.
+    continue-on-error: ${{ matrix.name == 'macos-x64' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x64 }
+          # The oldest supported Ubuntu, so it runs on older systems as well.
+          - { os: ubuntu-22.04, name: linux-x64 }
+          - { os: ubuntu-22.04-arm, name: linux-arm64 }
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: macos-15-intel, name: macos-x64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      SM_UPDATE_PUBLIC_KEY: ${{ vars.SM_UPDATE_PUBLIC_KEY }}
+      SM_RADIOREFERENCE_APP_KEY: ${{ secrets.SM_RADIOREFERENCE_APP_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with: { name: web, path: web/dist }
+      - name: The tag and the version must agree
+        shell: bash
+        run: grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      # The audio code asks the processor what it can do through a clang library that Rust doesn't link by itself.
+      - if: matrix.name == 'macos-x64'
+        run: echo "RUSTFLAGS=-L $(clang -print-resource-dir)/lib/darwin -l static=clang_rt.osx" >> "$GITHUB_ENV"
+      - run: cargo build --release --locked -p scanner-map
+      - run: ./target/release/scanner-map --version
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive target/release/scanner-map.exe, LICENSE, THIRD-PARTY.md scanner-map-${{ matrix.name }}.zip
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$($env:GITHUB_REF_NAME.TrimStart('v'))" packaging\windows\scanner-map.iss
+          Copy-Item target\installer\ScannerMap-Setup.exe .
+      - if: runner.os != 'Windows'
+        run: tar -czf scanner-map-${{ matrix.name }}.tar.gz -C target/release scanner-map -C ../.. LICENSE THIRD-PARTY.md
+      - uses: actions/upload-artifact@v5
+        with: { name: "${{ matrix.name }}", path: "scanner-map-*.zip\nscanner-map-*.tar.gz\nScannerMap-Setup.exe" }
+  publish:
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with: { path: out, pattern: "*-*", merge-multiple: true }
+      - name: Checksums and signature
+        env: { KEY: "${{ secrets.MINISIGN_KEY }}", PUBLIC: "${{ vars.SM_UPDATE_PUBLIC_KEY }}" }
+        run: |
+          cp packaging/install.sh out/
+          # Signed on the owner's computer. Every Scanner Map's website links to it, and installed apps look here for updates.
+          cp android/dist/scanner-map.apk out/ScannerMap-Android.apk
+          cp android/dist/version.json out/ScannerMap-Android.json
+          cd out && sha256sum * > SHA256SUMS
+          cargo install rsign2 --version 0.7.0 --locked
+          trap 'rm -f ../key' EXIT
+          (umask 077 && printf '%s\n' "$KEY" > ../key)
+          rsign sign -W -s ../key -x SHA256SUMS.minisig SHA256SUMS
+          rsign verify -P "$PUBLIC" -x SHA256SUMS.minisig SHA256SUMS
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          # Until 3.0.0 itself is out, its betas are what everyone gets, or the download links would lead nowhere.
+          case "$GITHUB_REF_NAME" in v3.0.0-*) pre=--latest ;; *-*) pre=--prerelease ;; *) pre= ;; esac
+          file="docs/releases/${GITHUB_REF_NAME#v}.md"
+          if [ -f "$file" ]; then notes=(--notes-file "$file"); else notes=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" out/* --title "Scanner Map ${GITHUB_REF_NAME#v}" "${notes[@]}" $pre
+  docker:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ github.token }}" }
+      - uses: docker/build-push-action@v6
+        with:
+          file: packaging/docker/Dockerfile
+          push: true
+          platforms: linux/amd64
+          build-args: SM_UPDATE_PUBLIC_KEY=${{ vars.SM_UPDATE_PUBLIC_KEY }}
+          tags: "ghcr.io/poisonednumber/scanner-map:latest\nghcr.io/poisonednumber/scanner-map:${{ github.ref_name }}"

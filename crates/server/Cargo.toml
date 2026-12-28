@@ -1,0 +1,47 @@
+[package]
+name = "sm-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sm-core.workspace = true
+sm-engine.workspace = true
+sm-speech.workspace = true
+sm-ingest.workspace = true
+sm-audio.workspace = true
+sm-geo.workspace = true
+sm-ai.workspace = true
+sm-cad.workspace = true
+sm-storage.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true
+reqwest.workspace = true
+bytes.workspace = true
+sha2.workspace = true
+hmac = "0.12"
+hex.workspace = true
+rand.workspace = true
+zip.workspace = true
+axum = { version = "0.8", features = ["ws", "multipart"] }
+rust-embed = { version = "8", features = ["compression"] }
+argon2 = { version = "0.5", features = ["std"] }
+bcrypt = "0.17"
+flate2 = "1"
+tar = "0.4"
+semver = "1"
+fs4 = "0.13"
+minisign-verify = "0.2"
+web-push-native = { version = "0.6", default-features = false }
+p256 = { version = "0.14", features = ["ecdsa", "getrandom"] }
+base64ct = { version = "1.8", features = ["alloc"] }
+
+[dev-dependencies]
+tempfile.workspace = true
