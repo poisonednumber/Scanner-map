@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["app", "crates/*"]
+
+[workspace.package]
+version = "3.0.0-beta.4"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/poisonednumber/Scanner-map"
+
+[workspace.dependencies]
+sm-core = { path = "crates/core" }
+sm-audio = { path = "crates/audio" }
+sm-engine = { path = "crates/engine" }
+sm-speech = { path = "crates/speech" }
+sm-ingest = { path = "crates/ingest" }
+sm-geo = { path = "crates/geo" }
+sm-ai = { path = "crates/ai" }
+sm-cad = { path = "crates/cad" }
+sm-server = { path = "crates/server" }
+sm-storage = { path = "crates/storage" }
+sm-discord = { path = "crates/discord" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt", "io"] }
+futures-util = "0.3"
+async-trait = "0.1"
+tracing = "0.1"
+rusqlite = { version = "0.37", features = ["bundled", "serde_json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream", "gzip"] }
+regex = "1"
+bytes = "1"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.9"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 2

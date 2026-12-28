@@ -1,0 +1,271 @@
+//! Which incident a call belongs to. Evidence is added up in points; only close calls go to the judge.
+
+use crate::facts::Facts;
+use crate::place::{Match, Spot};
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use sm_core::{Extraction, Incident, TalkgroupRole, UnitStatus};
+
+const MINUTE: i64 = 60_000;
+/// "Engine 74 responding" this soon after a dispatch answers it.
+const ACK: i64 = 45_000;
+/// A radio that talked on an incident keeps belonging to it this long.
+const RADIO_TIE: i64 = 60 * MINUTE;
+/// After this long without a word about the incident, its radios alone don't bring it back: they have moved on.
+const RADIO_LOST: i64 = 20 * MINUTE;
+/// Even when what it says could be about anything.
+const RADIO_SURE: i64 = 10 * MINUTE;
+/// The same kind of thing on the same channel is read out again within this time.
+const REREAD: i64 = 15 * MINUTE;
+/// Different kinds at one address this close together are usually one event.
+const TURNED_INTO: i64 = 20 * MINUTE;
+/// Two calls to the same long house number on different streets this close together are one, with a street heard wrong.
+const SAME_NUMBER: i64 = 10 * MINUTE;
+/// An incident that went quiet comes back when it is read out again within this time.
+const REOPEN: i64 = 45 * MINUTE;
+/// Its crew, still at work, brings it back within this time.
+const SPEAKS_UP: i64 = 30 * MINUTE;
+/// And its units may still say "clear" this long after.
+const LATE_CLEAR: i64 = 120 * MINUTE;
+/// The same address with other units after this long without a word is as likely a new call.
+const GONE_COLD: i64 = 15 * MINUTE;
+/// A channel this many incidents were given lately is everybody's, not one incident's own.
+const SHARED: i64 = 3;
+const SHARED_FOR: i64 = 120 * MINUTE;
+/// A channel units were told to use is theirs until nobody has spoken of the incident for this long.
+const GIVEN: i64 = 20 * MINUTE;
+/// Without being given to it, a channel is an incident's own for this long after somebody spoke of it there.
+const ITS_CHANNEL: i64 = 10 * MINUTE;
+/// Where units are also sent from, the next words are soon about something else.
+const SENT_FROM: i64 = 4 * MINUTE;
+/// Points needed to belong, and the lead over the runner-up.
+const ENOUGH: f64 = 1.5;
+const LEAD: f64 = 1.0;
+/// A full address somewhere else outweighs one unit and its radio.
+const ANOTHER_HOUSE: f64 = 4.0;
+
+/// The matcher's memory of an incident, kept in the database so a restart loses nothing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Memory {
+    pub spot: Spot,
+    /// When units were last sent, and on which channel.
+    pub sent_at: i64,
+    pub sent_on: (i64, i64),
+    /// (system, talkgroup, last time)
+    pub channels: Vec<(i64, i64, i64)>,
+    /// (system, radio, last time)
+    pub radios: Vec<(i64, i64, i64)>,
+    /// The channel its units were told to use: (system, talkgroup).
+    pub given: Option<(i64, i64)>,
+    /// The note as the AI wrote it. Another one in its place is somebody else's.
+    pub note: Option<String>,
+    /// An incident that is probably the same event, and those a person said are not.
+    pub same: Option<i64>,
+    pub not_same: Vec<i64>,
+}
+
+impl Memory {
+    /// Talk that names nothing may belong here, but must not make the next such talk belong as well.
+    pub fn touch(&mut self, f: &Facts, ex: &Extraction, on_it: impl Fn(i64) -> bool) {
+        if !f.units.iter().any(|u| on_it(u.unit)) && f.spot.is_empty() && !ex.is_incident_related && !ex.is_new_dispatch {
+            return;
+        }
+        fn put(list: &mut Vec<(i64, i64, i64)>, a: i64, b: i64, at: i64) {
+            list.retain(|x| (x.0, x.1) != (a, b));
+            list.insert(0, (a, b, at));
+            list.truncate(40);
+        }
+        put(&mut self.channels, f.system, f.tgid, f.at);
+        for r in &f.radios {
+            put(&mut self.radios, f.system, *r, f.at);
+        }
+    }
+}
+
+pub struct Open {
+    pub incident: Incident,
+    pub memory: Memory,
+}
+
+impl Open {
+    fn has(&self, unit: i64) -> bool {
+        self.incident.units.iter().any(|u| u.unit_id == unit && u.cleared_at.is_none())
+    }
+    /// For the judge.
+    pub fn describe(&self, at: i64) -> String {
+        let units: Vec<&str> = self.incident.units.iter().filter(|u| u.cleared_at.is_none()).map(|u| u.name.as_str()).collect();
+        format!("{} at {}, opened {} min ago, units: {}. {}", self.incident.incident_type, self.incident.address.as_deref().unwrap_or("an unknown place"), (at - self.incident.opened_at) / MINUTE, if units.is_empty() { "none".into() } else { units.join(", ") }, self.incident.summary.as_deref().unwrap_or(""))
+    }
+}
+
+pub enum Verdict {
+    /// Belongs to this open incident.
+    One(i64),
+    /// A closed one that starts again.
+    Again(i64),
+    New,
+    None,
+    /// Could be one of these, best first; and what to do when nobody can say.
+    Unclear(Vec<i64>, Box<Verdict>),
+}
+
+pub fn load(c: &Connection, filter: &str, args: &[&dyn rusqlite::ToSql]) -> Result<Vec<Open>> {
+    sm_core::db::incidents(c, filter, args)?.into_iter().map(|incident| Ok(Open { memory: memory(c, incident.id)?, incident })).collect()
+}
+pub fn open(c: &Connection) -> Result<Vec<Open>> {
+    load(c, "WHERE i.closed_at IS NULL ORDER BY i.updated_at DESC LIMIT 300", &[])
+}
+pub fn memory(c: &Connection, id: i64) -> Result<Memory> {
+    let s: Option<String> = c.query_row("SELECT state FROM incidents WHERE id=?1", [id], |r| r.get(0)).optional()?;
+    Ok(s.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+}
+
+fn family(category: &str) -> &'static [&'static str] {
+    match category {
+        "fire" | "alarm" | "hazmat" | "utility" => &["fire"],
+        "rescue" => &["fire", "crash", "hurt"],
+        "crash" => &["crash", "hurt"],
+        "traffic" => &["crash"],
+        "medical" => &["hurt", "people"],
+        "violence" | "weapon" => &["people", "hurt"],
+        "disturbance" | "suspicious" | "theft" | "pursuit" | "welfare" | "missing" => &["people"],
+        _ => &["fire", "crash", "hurt", "people"],
+    }
+}
+/// Kinds that can be two sides of one event: a crash and an injury, a fight and a stabbing.
+pub fn related(a: &str, b: &str) -> bool {
+    a == b || family(a).iter().any(|f| family(b).contains(f))
+}
+
+/// Whether a call can start an incident at all.
+fn can_open(f: &Facts, ex: &Extraction) -> bool {
+    ex.is_new_dispatch && ex.incident_type.is_some() && f.role != TalkgroupRole::Hospital && (!f.spot.is_empty() || !f.units.is_empty())
+}
+
+pub fn decide(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result<Verdict> {
+    if ex.is_new_dispatch { dispatch(c, open, f, ex) } else { Ok(follow_up(open, f, ex, everybodys(c, f)?)) }
+}
+
+fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result<Verdict> {
+    let kind = ex.category.as_deref().unwrap_or("other");
+    let otherwise = if can_open(f, ex) { Verdict::New } else { Verdict::None };
+    let mut maybe = vec![];
+    for o in open {
+        let i = &o.incident;
+        let quiet = f.at - i.updated_at;
+        let here = f.spot.compare(&o.memory.spot);
+        let shared = f.units.iter().any(|u| o.has(u.unit));
+        let same_kind = i.category == kind;
+        match here {
+            Match::Same if same_kind && (shared || quiet < GONE_COLD || f.at - o.memory.sent_at < 2 * REREAD) => return Ok(Verdict::One(i.id)),
+            Match::Same if related(&i.category, kind) && (shared || f.at - i.opened_at < TURNED_INTO) => return Ok(Verdict::One(i.id)),
+            Match::Different if related(&i.category, kind) && f.at - i.opened_at < SAME_NUMBER && f.spot.misheard(&o.memory.spot) => return Ok(Verdict::One(i.id)),
+            // The same crews to the same building: the flat was misheard once.
+            Match::Different if same_kind && shared && f.at - i.opened_at < REREAD && f.spot.same_building(&o.memory.spot) => return Ok(Verdict::One(i.id)),
+            // Crews repeating on their own channel what they were just sent to; the map couldn't tell where it is.
+            Match::Different | Match::Near | Match::Unknown if shared && f.role != TalkgroupRole::Dispatch && f.pinned.is_none() && related(&i.category, kind) && f.at - i.opened_at < SAME_NUMBER => return Ok(Verdict::One(i.id)),
+            Match::Same if shared => return Ok(Verdict::One(i.id)),
+            Match::Same => maybe.push(i.id),
+            Match::Near if same_kind && shared => return Ok(Verdict::One(i.id)),
+            // Two houses don't catch fire side by side: the next alarm names the neighbour's.
+            Match::Near if same_kind && kind == "fire" && quiet < REREAD && f.spot.next_door(&o.memory.spot) => return Ok(Verdict::One(i.id)),
+            Match::Near if related(&i.category, kind) && quiet < REREAD => maybe.push(i.id),
+            // Read again without the address, or with one that wasn't understood.
+            Match::Unknown if same_kind && shared && quiet < REREAD => return Ok(Verdict::One(i.id)),
+            Match::Unknown if same_kind && quiet < REREAD && f.spot.is_empty() && o.memory.sent_on == (f.system, f.tgid) => maybe.push(i.id),
+            _ => {}
+        }
+    }
+    if !maybe.is_empty() {
+        return Ok(Verdict::Unclear(maybe, Box::new(otherwise)));
+    }
+    let closed = load(c, "WHERE i.closed_at>?1 AND i.close_reason='quiet' ORDER BY i.closed_at DESC LIMIT 100", &[&(f.at - REOPEN)])?;
+    if let Some(o) = closed.iter().find(|o| o.incident.category == kind && (o.incident.closed_at.is_some_and(|c| f.at - c < GONE_COLD) || o.incident.units.iter().any(|u| f.units.iter().any(|m| m.unit == u.unit_id))) && f.spot.compare(&o.memory.spot) == Match::Same) {
+        return Ok(Verdict::Again(o.incident.id));
+    }
+    Ok(otherwise)
+}
+
+fn everybodys(c: &Connection, f: &Facts) -> Result<bool> {
+    let n: i64 = c.query_row("SELECT COUNT(*) FROM incidents WHERE opened_at>?1 AND json_extract(state,'$.given[0]')=?2 AND json_extract(state,'$.given[1]')=?3", params![f.at - SHARED_FOR, f.system, f.tgid], |r| r.get(0))?;
+    Ok(n >= SHARED)
+}
+
+fn follow_up(open: &[Open], f: &Facts, ex: &Extraction, shared: bool) -> Verdict {
+    let leaving = f.units.iter().any(|u| matches!(u.status, Some(UnitStatus::Transporting | UnitStatus::AtHospital)));
+    let mut scores: Vec<(f64, i64)> = open.iter().map(|o| (score(open, o, f, ex, leaving, shared), o.incident.id)).filter(|s| s.0 > 0.0).collect();
+    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
+    match scores[..] {
+        [(best, id), ref rest @ ..] if best >= ENOUGH => {
+            let close: Vec<i64> = rest.iter().take_while(|s| best - s.0 < LEAD && s.0 >= ENOUGH).map(|s| s.1).collect();
+            if close.is_empty() { Verdict::One(id) } else { Verdict::Unclear(std::iter::once(id).chain(close).take(4).collect(), Box::new(Verdict::None)) }
+        }
+        _ => Verdict::None,
+    }
+}
+
+fn score(open: &[Open], o: &Open, f: &Facts, ex: &Extraction, leaving: bool, shared: bool) -> f64 {
+    let here = (f.system, f.tgid);
+    let ours = f.units.iter().any(|u| o.has(u.unit));
+    let place = match f.spot.compare(&o.memory.spot) {
+        Match::Different if ours && f.spot.same_building(&o.memory.spot) => Match::Same,
+        // Read out again on the working channel: the number may be garbled, the map still knew the house.
+        Match::Different | Match::Near if f.spot.same_door(&o.memory.spot) => Match::Same,
+        p => p,
+    };
+    let mut s = 0.0;
+    s += 3.0 * f.units.iter().filter(|u| o.has(u.unit)).count().min(3) as f64;
+    if !leaving {
+        s += match place { Match::Same => 4.0, Match::Different | Match::Near if f.at - o.incident.opened_at < SAME_NUMBER && (f.spot.misheard(&o.memory.spot) || f.spot.slip_of(&o.memory.spot)) => 3.0, Match::Near => 1.0, Match::Unknown => 0.0, Match::Different if f.spot.number.is_some() && o.memory.spot.number.is_some() => -ANOTHER_HOUSE, Match::Different => -2.0 };
+    }
+    // Other crews talking among themselves, as on a channel for everybody.
+    let strangers = !f.units.is_empty() && f.units.iter().all(|u| u.status.is_none() && !o.has(u.unit)) && o.incident.units.iter().any(|u| u.cleared_at.is_none());
+    if !strangers && f.radios.iter().any(|r| o.memory.radios.iter().any(|x| (x.0, x.1) == (f.system, *r) && f.at - x.2 < RADIO_TIE)) {
+        // On a channel everybody uses, a radio soon talks about something else.
+        let own = f.radios.iter().filter(|r| o.memory.radios.iter().any(|x| (x.0, x.1) == (f.system, **r) && f.at - x.2 < RADIO_SURE)).count();
+        let lost = f.at - o.incident.updated_at > RADIO_LOST && !ours && place != Match::Same;
+        s += if lost { 0.5 } else if ex.is_incident_related && place != Match::Different || f.role == TalkgroupRole::Tactical || own * 2 > f.radios.len() { 2.0 } else { 1.0 };
+    }
+    // The first words after a dispatch are nearly always the answer to it; a unit busy elsewhere outweighs this.
+    // It doesn't come with an address of its own.
+    let another = !f.spot.streets.is_empty() && !matches!(place, Match::Same | Match::Near) && !f.spot.misheard(&o.memory.spot);
+    if !another && o.memory.sent_on == here && (0..ACK).contains(&(f.at - o.memory.sent_at)) && ex.is_incident_related {
+        s += 1.5;
+    }
+    // A working channel given to one incident.
+    if f.role != TalkgroupRole::Dispatch && f.role != TalkgroupRole::Hospital {
+        let using = |x: &Open| {
+            let given = x.memory.given == Some(here);
+            let lasts = if given { GIVEN } else if x.memory.sent_on == here { SENT_FROM } else { ITS_CHANNEL };
+            given && f.at - x.memory.sent_at < GIVEN || x.memory.channels.iter().any(|c| (c.0, c.1) == here && f.at - c.2 < lasts)
+        };
+        if !strangers && using(o) && open.iter().filter(|x| using(x)).count() == 1 {
+            s += if shared { 0.5 } else { 1.5 };
+        }
+    }
+    if s > 0.0 && ex.category.as_deref() == Some(o.incident.category.as_str()) {
+        s += 0.5;
+    }
+    s
+}
+
+/// A quietly closed incident whose crew turns out to be there still. Not when the crew has been sent elsewhere since.
+pub fn speaks_up(c: &Connection, f: &Facts, ex: &Extraction) -> Result<Option<i64>> {
+    if ex.is_new_dispatch {
+        return Ok(None);
+    }
+    for u in f.units.iter().filter(|u| matches!(u.status, Some(UnitStatus::OnScene | UnitStatus::Transporting))) {
+        let last: Option<(i64, bool)> = c.query_row("SELECT i.id,i.closed_at>?2 AND i.close_reason='quiet' AND i.merged_into IS NULL FROM incident_units x JOIN incidents i ON i.id=x.incident_id WHERE x.unit_id=?1 ORDER BY x.dispatched_at DESC,i.id DESC LIMIT 1", params![u.unit, f.at - SPEAKS_UP], |r| Ok((r.get(0)?, r.get::<_, Option<bool>>(1)?.unwrap_or(false)))).optional()?;
+        if let Some((id, true)) = last && f.spot.compare(&memory(c, id)?.spot) != Match::Different {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// A quietly closed incident this unit was on lately: its "clear" still belongs there.
+pub fn was_on(c: &Connection, unit: i64, at: i64) -> Result<Option<i64>> {
+    Ok(c.query_row("SELECT i.id FROM incident_units u JOIN incidents i ON i.id=u.incident_id WHERE u.unit_id=?1 AND i.closed_at>?2 AND i.close_reason='quiet' ORDER BY i.closed_at DESC LIMIT 1", params![unit, at - LATE_CLEAR], |r| r.get(0)).optional()?)
+}

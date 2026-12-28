@@ -1,0 +1,41 @@
+[package]
+name = "scanner-map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sm-core.workspace = true
+sm-audio.workspace = true
+sm-engine.workspace = true
+sm-speech.workspace = true
+sm-ingest.workspace = true
+sm-geo.workspace = true
+sm-ai.workspace = true
+sm-cad.workspace = true
+sm-server.workspace = true
+sm-storage.workspace = true
+sm-discord.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+rusqlite.workspace = true
+reqwest.workspace = true
+rand.workspace = true
+bytes.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+clap = { version = "4", features = ["derive", "env"] }
+jiff = "0.2"
+regex.workspace = true
+
+[dev-dependencies]
+sm-storage = { workspace = true, features = ["testing"] }
+reqwest = { workspace = true, features = ["cookies"] }
+tempfile.workspace = true
+zip.workspace = true
+tokio-tungstenite = "0.28"
+futures-util.workspace = true
