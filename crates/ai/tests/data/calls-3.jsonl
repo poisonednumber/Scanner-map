@@ -1,0 +1,18 @@
+{"t":"Squad 14, Engine 6, Medic 6, respond to 415 Maple Ridge Court for a 7 year old male having an asthma attack.","role":"dispatch","service":"fire","cat":"medical","new":true,"loc":"415|Maple Ridge Court|","units":"Squad 14:dispatched,Engine 6:dispatched,Medic 6:dispatched"}
+{"t":"County 212, 10-4, I'll be 10-8 from the jail.","role":"dispatch","service":"police","cat":null,"new":false,"loc":null,"units":"County 212:available"}
+{"t":"Unit 306, respond to 2210 West Broad, the Shell station, a male subject passed out behind the wheel at pump four.","role":"dispatch","service":"police","cat":"medical","new":true,"loc":"2210|West Broad|","units":"Unit 306:dispatched"}
+{"t":"Ladder 3's on scene with a five story apartment building, smoke showing from the third floor, stretching a line.","role":"tactical","service":"fire","new":false,"loc":null,"units":"Ladder 3:on_scene"}
+{"t":"Mile marker 118 on Interstate 81 northbound, tractor trailer versus car, one lane blocked, Engine 9, Medic 9, Rescue 9.","role":"dispatch","service":"fire","cat":"crash","new":true,"loc":"|Interstate 81|","units":"Engine 9:dispatched,Medic 9:dispatched,Rescue 9:dispatched"}
+{"t":"Be advised, caller hung up, on callback it went to voicemail.","role":"dispatch","service":"police","cat":null,"new":false,"loc":null,"units":""}
+{"t":"Lincoln 22, take a theft from vehicle report at the Target, 10800 Baltimore Avenue in Beltsville.","role":"dispatch","service":"police","cat":"theft","new":true,"loc":"place|Target|","units":"Lincoln 22:dispatched"}
+{"t":"Ambulance 38 we have one patient, we're gonna be transporting to Doctors Community, no lights.","role":"tactical","service":"ems","cat":null,"new":false,"loc":null,"units":"Ambulance 38:transporting"}
+{"t":"Transformer on fire, Oak Street and 5th Avenue, power company notified, Engine 33.","role":"dispatch","service":"fire","cat":"utility","new":true,"loc":"|Oak Street|5th Avenue","units":"Engine 33:dispatched"}
+{"t":"Mary 6, I've got one at gunpoint, Kenilworth and River Road, start me some more units!","role":"dispatch","service":"police","loc":"|River Road|Kenilworth","units":"Mary 6:?","cat":"weapon"}
+{"t":"Engine 44 responding from quarters with four.","role":"dispatch","service":"fire","cat":null,"new":false,"loc":null,"units":"Engine 44:en_route"}
+{"t":"Chief 8 on the radio, hold the assignment to the first due engine and truck, everybody else can go home.","role":"tactical","service":"fire","cat":null,"new":false,"loc":null,"units":"Chief 8:-"}
+{"t":"Medic 12, 88 year old female, altered mental status, Sunrise Assisted Living, 4100 Forest Glen Road, room 12, charlie response.","role":"dispatch","service":"ems","cat":"medical","new":true,"loc":"4100|Forest Glen Road|","units":"Medic 12:dispatched","prio":"p2"}
+{"t":"David 12 to dispatch, can you run a 28 for me when you get a chance?","role":"dispatch","service":"police","cat":null,"new":false,"loc":null,"units":"David 12:-"}
+{"t":"Tower 5 is clear and returning, Engine 5 will be staying on the scene.","role":"tactical","service":"fire","cat":null,"new":false,"loc":null,"units":"Tower 5:available,Engine 5:on_scene"}
+{"t":"Dog running loose in traffic, twenty two hundred block of Pine Street, William 5.","role":"dispatch","service":"police","cat":"animal","new":true,"loc":"2200|Pine Street|","units":"William 5:dispatched"}
+{"t":"King 18, King 20, burglary in progress, 6 Lakeview Terrace, caller hears glass breaking downstairs.","role":"dispatch","service":"police","cat":"theft","new":true,"loc":"6|Lakeview Terrace|","units":"King 18:dispatched,King 20:dispatched"}
+{"t":"Copy that, thank you ma'am, have a good night.","role":"dispatch","service":"police","cat":null,"new":false,"loc":null,"units":""}

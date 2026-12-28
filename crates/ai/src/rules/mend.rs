@@ -1,0 +1,121 @@
+//! What speech engines make of an address or a crew, put right where the words around it leave no doubt:
+//! "Hartford, Nain, Cross Street" is Hartford Lane, "Paramount again 723," Paramedic Engine 723. Only for reading; the transcript stays as it was heard.
+
+use regex::{Captures, Regex};
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+const SOUNDS_LIKE: &str = "Maine|Main|Nain|Mayne|Lain|Layne|Nane|Tera|Terra|Terran|Terrence|Terrance|Corp|Corps|Cork|Quart|Rowe";
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("pattern")
+}
+fn kind(heard: &str) -> &'static str {
+    match heard.to_lowercase().as_str() {
+        "tera" | "terra" | "terran" | "terrence" | "terrance" => "Terrace",
+        "corp" | "corps" | "cork" | "quart" => "Court",
+        "rowe" => "Road",
+        _ => "Lane",
+    }
+}
+/// "North Main" and "Old Main" are streets of their own.
+fn is_main(name: &str, heard: &str) -> bool {
+    heard.eq_ignore_ascii_case("main") && matches!(name.to_lowercase().as_str(), "north" | "south" | "east" | "west" | "old" | "upper" | "lower")
+}
+
+/// Only for what "paramedic engine" is known to turn into, so "paramedics to 120, Main Street" stays what it is.
+fn medic(c: &Captures) -> String {
+    let word = c.get(2).map_or("", |m| m.as_str()).to_lowercase();
+    let is_garbled = !matches!(c[1].to_lowercase().as_str(), "paramedic" | "paramedics" | "parameter");
+    let rig = match word.as_str() {
+        "ambulance" | "tower" | "truck" | "squad" | "ladder" | "engine" => title(&word),
+        "power" => "Tower".into(),
+        "again" | "against" | "agent" | "iget" | "cdn" | "cadet" | "cronin" | "editing" | "naked" | "hidded" | "anton" | "anvile" => "Engine".into(),
+        "" | "to" | "in" if is_garbled => "Engine".into(),
+        _ => return c[0].into(),
+    };
+    format!("Paramedic {rig} {}{}", &c[3], &c[4])
+}
+fn title(w: &str) -> String {
+    w[..1].to_uppercase() + &w[1..]
+}
+
+/// The hundred block read with a cross street: the best there is when the address itself has no number, one too many when it has.
+fn block(c: &Captures, number: usize, before: &str) -> String {
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| re(r"\b\d{3,5}\b[^.]{0,60}$"));
+    let start = c.get(0).map_or(0, |m| m.start());
+    if NUMBER.is_match(&before[..start]) { String::new() } else { c.get(number).map_or_else(String::new, |m| m.as_str().into()) }
+}
+
+pub fn mend(said: &str) -> Cow<'_, str> {
+    static CUT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,3}), [Oo0](\d), ([A-Z][a-z])"));
+    static THOUSANDS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,2})000, (\d{3}), ([A-Za-z])"));
+    static ANN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Highway|Hwy|Pike|Parkway|Pkwy), Ann, ([A-Z])"));
+    // Two streets and nothing else for a place: where they meet.
+    static CORNER: LazyLock<Regex> = LazyLock::new(|| {
+        let street = r"((?:[A-Z][a-z]+ ){1,3}(?:Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Highway|Hwy|Pike|Parkway|Pkwy|Street|St|Way))";
+        re(&format!(r"(^|(?:^|\. |, )(?:In the )?[Aa]rea (?:of )?|\. ){street}, {street}([,.])"))
+    });
+    static MEDIC: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(para(?:medi(?:[a-rt-z]\w*)?|met(?:ic|ric|er)|mount|manage|min|lytic|lympi\w+|nac|dec)),?(?: ([a-z]+))?,? (\d{3}|\d-?\d-?\d)([,.]|$| and\b| (?:respond|proceed))"));
+    static CROSS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bcross (?:street|st|3)\b"));
+    // The street right before "Cross Street", after its number.
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(\d,? (?:[A-Z][A-Za-z']+ ){{0,2}})([A-Z][A-Za-z']+),? ({SOUNDS_LIKE})(,? [Cc]ross (?:[Ss]treet|[Ss]t|3)\b)")));
+    // The cross street itself, up to the next pause; a block number may be read with it.
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"([Cc]ross (?:[Ss]treet|[Ss]t|3)),? (\d{{3,5}}, )?((?:[A-Z][A-Za-z']+ ){{0,2}})([A-Z][A-Za-z']+),? ({SOUNDS_LIKE})([,.]|$)")));
+    static THREE: LazyLock<Regex> = LazyLock::new(|| re(r"\bCross 3, (\d{3,5}, )?([A-Z][a-z])"));
+
+    let mut out = Cow::Borrowed(said);
+    let mut apply = |r: &Regex, with: &dyn Fn(&Captures, &str) -> String| {
+        if let Cow::Owned(s) = r.replace_all(&out, |c: &Captures| with(c, &out)) {
+            out = Cow::Owned(s);
+        }
+    };
+    apply(&ANN, &|c, _| format!("{} and {}", &c[1], &c[2]));
+    apply(&CORNER, &|c, _| if c[2] == c[3] || c[3].starts_with("Cross ") { c[0].to_string() } else { format!("{}{} and {}{}", &c[1], &c[2], &c[3], &c[4]) });
+    apply(&MEDIC, &|c, _| medic(c));
+    if !CROSS.is_match(said) {
+        return out;
+    }
+    // "52, O1, Hartford" is 5201. A box area is read the same way, but no name follows that.
+    apply(&CUT, &|c, _| format!("{}0{}, {}", &c[1], &c[2], &c[3]));
+    apply(&THOUSANDS, &|c, _| format!("{}{}, {}", &c[1], &c[2], &c[3]));
+    apply(&BEFORE, &|c, _| if is_main(&c[2], &c[3]) { c[0].to_string() } else { format!("{}{} {}{}", &c[1], &c[2], kind(&c[3]), &c[4]) });
+    apply(&AFTER, &|c, said| if is_main(&c[4], &c[5]) || &c[5] == "Maine" && c[0].contains(", Maine") && &c[6] != "," { c[0].to_string() } else { format!("Cross Street, {}{}{} {}{}", block(c, 2, said), &c[3], &c[4], kind(&c[5]), &c[6]) });
+    apply(&THREE, &|c, said| format!("Cross Street, {}{}", block(c, 1, said), &c[2]));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_where_there_is_no_doubt() {
+        for (said, want) in [
+            ("Local alarm, 12503, Hartford, Nain, Cross Street, 3000, Tillery, Nain, Investigation", "Local alarm, 12503, Hartford Lane, Cross Street, Tillery Lane, Investigation"),
+            ("15000, 101, Hartford Drive, unit 7, cross street, Tillery Road", "15101, Hartford Drive, unit 7, cross street, Tillery Road"),
+            ("Tillery North, Cross 3, 4400, Hartford, Maine, Investigation", "Tillery North, Cross Street, 4400, Hartford Lane, Investigation"),
+            ("5203, Tillery North, Cross 3, 4400, Hartford, Maine, Investigation", "5203, Tillery North, Cross Street, Hartford Lane, Investigation"),
+            ("Paramount again 723, Paramedi Cdn 841 and Ambulance 703", "Paramedic Engine 723, Paramedic Engine 841 and Ambulance 703"),
+            ("Parametric Power 723, respond", "Paramedic Tower 723, respond"),
+            ("Area of West Hartford Ave, Tillery Rd, injury collision", "Area of West Hartford Ave and Tillery Rd, injury collision"),
+            ("Hartford Rd, Tillery Rd, assist", "Hartford Rd and Tillery Rd, assist"),
+            ("Hartford Rd, Hartford Rd, copy", "Hartford Rd, Hartford Rd, copy"),
+            ("12 Hartford Rd, Tillery Rd, copy", "12 Hartford Rd, Tillery Rd, copy"),
+            ("Send paramedics to 120, Main Street", "Send paramedics to 120, Main Street"),
+            ("Paramedic, male, 165, stable", "Paramedic, male, 165, stable"),
+            ("4 Elm Street, Cross Street, Portland, Maine.", "4 Elm Street, Cross Street, Portland, Maine."),
+            ("Paramedics to 120 Hartford Road", "Paramedics to 120 Hartford Road"),
+            ("send a paramedic to 120 Hartford Road", "send a paramedic to 120 Hartford Road"),
+            ("Paramount Drive 12, copy", "Paramount Drive 12, copy"),
+            ("52, O1, Hartford Drive, Cross Street, Tillery Place, Box Area 31, 10", "5201, Hartford Drive, Cross Street, Tillery Place, Box Area 31, 10"),
+            ("1418 Hartford Road, Cross Street, High Tillery Corp. Injured", "1418 Hartford Road, Cross Street, High Tillery Court. Injured"),
+            ("Hartford Ave, Ann, Tillery Rd, BLS", "Hartford Ave and Tillery Rd, BLS"),
+            ("120 North Main, Cross Street, East Main, sick person", "120 North Main, Cross Street, East Main, sick person"),
+            ("120 Elm Street, Portland, Maine, Cross Street, Oak Street", "120 Elm Street, Portland, Maine, Cross Street, Oak Street"),
+            ("St. Ann, Ann, copy", "St. Ann, Ann, copy"), ("Box Area 45, O5, Paramedic Ambulance 845", "Box Area 45, O5, Paramedic Ambulance 845"),
+        ] {
+            assert_eq!(mend(said), want);
+        }
+    }
+}

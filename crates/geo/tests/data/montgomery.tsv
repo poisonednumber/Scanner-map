@@ -1,0 +1,84 @@
+# kind	number	street	cross;cross	place	city	flags	truth (address, crossing or place as really written; "-" means nothing right exists)
+addr	8630	Fenton Street			Silver Spring		8630 Fenton Street, Silver Spring
+addr	eighty six thirty	Fenton					8630 Fenton Street, Silver Spring
+addr	8510	Phantom Street			Silver Spring		8510 Fenton Street, Silver Spring
+addr	11231	Veers Mill Road					11231 Veirs Mill Road, Silver Spring
+addr	1-1-7-2-7	Viers Mill Road					11727 Veirs Mill Road, Silver Spring
+addr	12101	Rockville Pike					12101 Rockville Pike, Rockville
+addr	8300	Sixteenth Street					8300 16th Street, Silver Spring
+addr	8307	16 Street			Silver Spring		8307 16th Street, Silver Spring
+addr	8728	Piney Branch Road					8728 Piney Branch Road, Silver Spring
+addr	8728	Pine Branch Road					8728 Piney Branch Road, Silver Spring
+addr	2705	Randolf Road					2705 Randolph Road, Silver Spring
+addr	6809	New Hampshire Avenue			Takoma Park		6809 New Hampshire Avenue, Takoma Park
+addr	11366	Connecticut Avenue					11366 Connecticut Avenue, Kensington
+addr	630	Wayne Avenue					630 Wayne Avenue, Silver Spring
+addr	213	Dale Drive					213 Dale Drive, Silver Spring
+addr	818	University Boulevard West					818 University Boulevard West, Silver Spring
+addr	818	West University Boulevard					818 University Boulevard West, Silver Spring
+addr	33	University Boulevard East					33 University Boulevard East, Silver Spring
+addr	12320	Village Square Terrace					12320 Village Square Terrace, Rockville
+addr	4217	Bell Pre Road					4217 Bel Pre Road, Rockville
+addr	4501	Belpre Road					4501 Bel Pre Road, Rockville
+addr	4407	Muncaster Mill Road					4407 Muncaster Mill Road, Rockville
+addr	4407	Monkaster Mill Road					4407 Muncaster Mill Road, Rockville
+addr	911	Clopper Road			Gaithersburg		911 Clopper Road, Gaithersburg
+addr	517	Quince Orchard Road					517 Quince Orchard Road, Gaithersburg
+addr	19730	Germantown Road					19730 Germantown Road, Germantown
+addr	20120	Father Hurly Boulevard					20120 Father Hurley Boulevard, Germantown
+addr	7801	Democracy Boulevard					7801 Democracy Boulevard, Bethesda
+addr	9601	Old Georgetown Road					9601 Old Georgetown Road, Bethesda
+addr	8317	Tuckerman Lane					8317 Tuckerman Lane, Potomac
+addr	12609	Lay Hill Road					12609 Layhill Road, Silver Spring
+addr	2106	Briggs Cheney Road					2106 Briggs Chaney Road, Silver Spring
+addr	14155	Castle Boulevard					14155 Castle Boulevard, Silver Spring
+addr	10850	Lockwood Drive					10850 Lockwood Drive, Silver Spring
+addr	2816	Hewett Avenue					2816 Hewitt Avenue, Silver Spring
+addr	12988	Middlebrook Road					12988 Middlebrook Road, Germantown
+addr	513	Watkins Mill Road					513 Watkins Mill Road, Gaithersburg
+addr	9305	Flower Avenue					9305 Flower Avenue, Silver Spring
+addr	7325	Carol Avenue			Takoma Park		7325 Carroll Avenue, Takoma Park
+addr	950	Bonifent Street					950 Bonifant Street, Silver Spring
+addr	8616	Cameron Street					8616 Cameron Street, Silver Spring
+addr	509	North Frederick Avenue					509 North Frederick Avenue, Gaithersburg
+addr	850	East Gude Drive					850 East Gude Drive, Rockville
+addr	850	East Good Drive					850 East Gude Drive, Rockville
+block	8600	Colesville Road					8668 Colesville Road, Silver Spring
+block	9200	Sixteenth Street					9200 16th Street, Silver Spring
+block	14200	Castle Boulevard					14255 Castle Boulevard, Silver Spring
+cross		Georgia Avenue	Colesville Road				Georgia Avenue and Colesville Road, Silver Spring
+cross		Georgia	Cold Spring Road				-
+cross		Georgia Avenue	Wayne Avenue				Georgia Avenue and Wayne Avenue, Silver Spring
+cross		Veers Mill Road	Randolph Road				Veirs Mill Road and Randolph Road, Silver Spring
+cross		New Hampshire Avenue	Randolph Road				New Hampshire Avenue and Randolph Road, Silver Spring
+cross		Connecticut Avenue	Bel Pre Road				Connecticut Avenue and Bel Pre Road, Silver Spring
+cross		Connecticut	Belle Pray Road				Connecticut Avenue and Bel Pre Road, Silver Spring
+cross		Piney Branch Road	Flower Avenue				Piney Branch Road and Flower Avenue, Silver Spring
+cross		Clopper Road	Great Seneca Highway				Clopper Road and Great Seneca Highway, Germantown
+cross		Shady Grove Road	Frederick Road				Shady Grove Road and Frederick Road, Rockville
+cross		Democracy Boulevard	Seven Locks Road				Democracy Boulevard and Seven Locks Road, Bethesda
+cross		Route 29	Randolph Road				Columbia Pike and Randolph Road, Silver Spring
+cross		29	Briggs Chaney				Columbia Pike and Briggs Chaney Road, Silver Spring
+cross		355	Shady Grove Road				Frederick Road and Shady Grove Road, Rockville
+cross		River Road	Falls Road				River Road and Falls Road, Potomac
+place				Holy Cross Hospital			Holy Cross Hospital, Silver Spring
+place				Suburban Hospital			Suburban Hospital, Bethesda
+place				Montgomery Blair High School			Montgomery Blair High School, Silver Spring
+place				Wheaton Regional Park			Wheaton Regional Park, Wheaton
+place				Westfield Wheaton			Westfield Wheaton, Wheaton
+place				Lakeforest Mall			-
+place				Shady Grove Metro			Shady Grove, Redland Road, Derwood
+place				Shady Grove Hospital			Adventist HealthCare Shady Grove Medical Center, Rockville
+place				Kennedy High School			John F. Kennedy High School, Silver Spring
+place				White Oak Medical Center			Adventist HealthCare White Oak Medical Center, Silver Spring
+place				Rockville Library			Rockville Memorial Library, Rockville
+addr	3851	Birkenridge Drive					-
+addr	8630	Louetta Road					-
+addr	99999	Georgia Avenue					-
+addr	4500	Kuykendahl Road					-
+cross		Main Street	Tomball Parkway				-
+place				Memorial Hermann Hospital			-
+place				the parking lot			-
+street		Medic seven oh one					-
+street		Georgia Avenue					-
+addr	12	Zzyzx Road					-

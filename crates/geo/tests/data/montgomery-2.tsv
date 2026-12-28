@@ -1,0 +1,63 @@
+# Written after the resolver was tuned on montgomery.tsv; same columns.
+addr	14220	Quinns Orchard Road					14220 Quince Orchard Road, Gaithersburg
+addr	one three six one one	Layhill Road					13611 Layhill Road, Silver Spring
+addr	10201	Democracy Bullevard					10201 Democracy Boulevard, Potomac
+addr	9404	Old Georgetown			Bethesda		9404 Old Georgetown Road, Bethesda
+addr	12405	Georgia Ave					12405 Georgia Avenue, Silver Spring
+addr	4402	Aspen Hill					4402 Aspen Hill Road, Rockville
+addr	4613	Aspen Hills Road			Rockville		4613 Aspen Hill Road, Rockville
+addr	12201	Darnstown Road					12201 Darnestown Road, Gaithersburg
+addr	5016	River Road					5016 River Road, Bethesda
+addr	1071	Seven Lox Road					1071 Seven Locks Road, Rockville
+addr	12317	Falls Road			Potomac		12317 Falls Road, Potomac
+addr	18900	Montgomery Village Avenue					18900 Montgomery Village Avenue, Montgomery Village
+addr	614	Bonny Font Street					614 Bonifant Street, Silver Spring
+addr	936	Slago Avenue					936 Sligo Avenue, Silver Spring
+addr	722	Sligo Avenue					722 Sligo Avenue, Silver Spring
+addr	415	Ellsworth					415 Ellsworth Drive, Silver Spring
+addr	8101	Carroll Avenue					8101 Carroll Avenue, Takoma Park
+addr	7904	Flour Avenue					7904 Flower Avenue, Takoma Park
+addr	2200	Lockwood Drive					-
+addr	14227	Castle Boulevard			Burtonsville		14227 Castle Boulevard, Silver Spring
+addr	1731	Briggs Chaney					1731 Briggs Chaney Road, Silver Spring
+addr	2201	University Boulevard					2201 University Boulevard West, Silver Spring
+addr	1323	University Boulevard East			Takoma Park		1323 University Boulevard East, Takoma Park
+addr	12109	Connecticut					12109 Connecticut Avenue, Silver Spring
+addr	12349	Great Senica Highway					12349 Great Seneca Highway, Germantown
+addr	1298	East Gude					1298 East Gude Drive, Rockville
+addr	12311	Middle Brook Road					12311 Middlebrook Road, Germantown
+addr	2600	Belle Prey Road					2600 Bel Pre Road, Silver Spring
+addr	8052	Tuckaman Lane					8052 Tuckerman Lane, Potomac
+addr	504	Wane Avenue			Silver Spring		504 Wayne Avenue, Silver Spring
+cross		Fenton Street	Wayne Avenue				Fenton Street and Wayne Avenue, Silver Spring
+cross		Georgia Avenue	Randolph Road				Georgia Avenue and Randolph Road, Silver Spring
+cross		Georgia Avenue	Norbeck Road				Georgia Avenue and Norbeck Road, Rockville
+cross		Layhill	Bonifant				Layhill Road and Bonifant Road, Silver Spring
+cross		University	Colesville				University Boulevard and Colesville Road, Silver Spring
+cross		New Hampshire	Lockwood				New Hampshire Avenue and Lockwood Drive, Silver Spring
+cross		Old Georgetown Road	Democracy				Old Georgetown Road and Democracy Boulevard, Bethesda
+cross		Quince Orchard Road	Darnestown Road				Quince Orchard Road and Darnestown Road, Gaithersburg
+cross		Vears Mill	Aspen Hill Road				Veirs Mill Road and Aspen Hill Road, Rockville
+cross		Carroll Avenue	Flower Avenue				Carroll Avenue and Flower Avenue, Takoma Park
+cross		Rockville Pike	Randolph Road				Rockville Pike and Randolph Road, Rockville
+cross		East West Highway	Connecticut Avenue				East West Highway and Connecticut Avenue, Chevy Chase
+cross		Sixteenth Street	East West Highway				16th Street and East West Highway, Silver Spring
+place				Walter Johnson High School			Walter Johnson High School, Bethesda
+place				Springbrook High			Springbrook High School, Silver Spring
+place				Wheaton Metro			Wheaton, Georgia Avenue, Wheaton
+place				Montgomery General Hospital			MedStar Montgomery Medical Center, Olney
+place				Leisure World			Leisure World, Norbeck
+place				Montgomery Mall			Westfield Montgomery, Bethesda
+place				Glenmont Station			Glenmont, Georgia Avenue, Glenmont
+place				Einstein High School			Albert Einstein High School, Kensington
+place				Brookside Gardens			Brookside Gardens, Wheaton
+addr	22100	Tomball Parkway					-
+addr	1600	Pennsylvania Avenue					-
+addr	13900	Champion Forest Drive					-
+addr	8888	Bonifant Street					-
+cross		Fenton Street	Rockville Pike				-
+cross		Westheimer Road	Hillcroft Avenue				-
+place				Kaiser Permanente Moon Base			-
+place				the residence			-
+street		Rockville Pike					-
+addr	7231	Riverview Drive	Riverview Court				7231 River Falls Drive, Potomac

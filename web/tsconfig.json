@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "strict": true, "noUncheckedIndexedAccess": true, "noUnusedLocals": true, "noUnusedParameters": true, "verbatimModuleSyntax": true,
+    "isolatedModules": true, "skipLibCheck": true, "noEmit": true, "types": ["vite/client", "node"]
+  },
+  "include": ["src", "mock", "vite.config.ts"]
+}

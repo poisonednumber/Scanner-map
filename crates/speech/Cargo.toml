@@ -1,0 +1,20 @@
+[package]
+name = "sm-speech"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sm-core.workspace = true
+sm-audio.workspace = true
+sm-engine.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
