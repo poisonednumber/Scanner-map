@@ -197,6 +197,28 @@ pub fn understanding(tx: &Connection, id: i64, ex: &Extraction, p: Option<&Place
     Ok(())
 }
 
+/// Calls the AI missed since then, oldest first: (id, when).
+pub fn missed(c: &Connection, since: i64) -> Result<Vec<(i64, i64)>> {
+    Ok(c.prepare_cached("SELECT id,started_at FROM calls WHERE started_at>=?1 AND status='done' AND extraction LIKE '%\"missed\":true%' ORDER BY started_at,id")?
+        .query_map([since], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whether a call still is as the rules left it. One that somebody corrected since is theirs.
+pub fn is_as_read(c: &Connection, id: i64, transcript: &str) -> Result<bool> {
+    Ok(c.query_row("SELECT 1 FROM calls WHERE id=?1 AND status='done' AND transcript=?2 AND json_extract(extraction,'$.missed')=1 AND incident_type IS json_extract(extraction,'$.incidentType')
+        AND category IS json_extract(extraction,'$.category') AND (priority IS NULL OR priority=json_extract(extraction,'$.priority'))", params![id, transcript], |_| Ok(())).optional()?.is_some())
+}
+pub fn not_missed(tx: &Connection, id: i64) -> Result<()> {
+    tx.execute("UPDATE calls SET extraction=json_remove(extraction,'$.missed') WHERE id=?1", [id])?;
+    Ok(())
+}
+
+/// The hour's calls for the summary, most urgent first. `only` as "system:number"; empty is every talkgroup.
+pub fn for_summary(c: &Connection, since: i64, only: &[String]) -> Result<Vec<Call>> {
+    db::calls(c, "WHERE c.started_at>=?1 AND c.transcript<>'' AND c.priority IS NOT NULL AND (?2='[]' OR c.system_id||':'||c.tgid IN (SELECT value FROM json_each(?2))) ORDER BY c.priority,c.started_at DESC LIMIT 80",
+        &[&since, &serde_json::to_string(only)?])
+}
+
 /// One line each, for the AI's context.
 pub fn open_incidents(c: &Connection, system: i64, tgid: i64, since: i64) -> Result<Vec<String>> {
     let ids: Vec<i64> = c.prepare_cached("SELECT DISTINCT i.id FROM incidents i JOIN calls c ON c.incident_id=i.id WHERE i.closed_at IS NULL AND i.updated_at>?1 AND c.system_id=?2 AND c.tgid=?3 ORDER BY i.updated_at DESC LIMIT 6")?
@@ -292,6 +314,31 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("audio").join(path)).unwrap(), b"clear");
         db.write(|tx| Ok(tx.execute("UPDATE calls SET speech_engine='manual'", [])?)).unwrap();
         assert!(!use_clearer(&db, &files, id, &copy, 2100).unwrap(), "somebody corrected this text by hand");
+    }
+
+    #[test]
+    fn missed_calls_and_the_summary_pick_the_right_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::Db::open(&dir.path().join("t.db")).unwrap();
+        let t = now_ms();
+        let read = |tgid: i64, at: i64, missed: bool| {
+            let id = new(insert(&db, &files(&dir, &db), &call(tgid, at), 1000, 0).unwrap()).unwrap().id;
+            let ex = Extraction { is_incident_related: true, incident_type: Some("Fall".into()), category: Some("medical".into()), priority: Some(sm_core::Priority::P3), missed, ..Default::default() };
+            db.write(|tx| { understanding(tx, id, &ex, None, 0.5, &[])?; Ok(tx.execute("UPDATE calls SET status='done',transcript='A fall' WHERE id=?1", [id])?) }).unwrap();
+            id
+        };
+        let (new, old, _fine) = (read(1, t, true), read(2, t - 1000, true), read(3, t, false));
+        let missed = || db.read(|c| missed(c, t - 5000)).unwrap().into_iter().map(|m| m.0).collect::<Vec<_>>();
+        assert_eq!(missed(), [old, new]);
+        let as_read = |text: &str| db.read(|c| is_as_read(c, new, text)).unwrap();
+        assert!(as_read("A fall") && !as_read("A ball"));
+        db.write(|tx| Ok(tx.execute("UPDATE calls SET category='fire' WHERE id=?1", [new])?)).unwrap();
+        assert!(!as_read("A fall"), "corrected since");
+        db.write(|tx| not_missed(tx, new)).unwrap();
+        assert_eq!(missed(), [old]);
+        let summed = |only: &[&str]| db.read(|c| for_summary(c, t - 5000, &only.iter().map(|s| s.to_string()).collect::<Vec<_>>())).unwrap().iter().map(|c| c.tgid).collect::<Vec<_>>();
+        assert_eq!(summed(&[]).len(), 3);
+        assert_eq!(summed(&["1:2", "9:1"]), [2]);
     }
 
     #[test]

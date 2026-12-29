@@ -6,7 +6,7 @@
 use crate::{alerts::Alerts, store};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use futures_util::FutureExt;
+use futures_util::{FutureExt, StreamExt, stream};
 use sm_storage::examples::{Fix, Fixed};
 use sm_audio::Pcm;
 use sm_core::{Bus, Call, CallStatus, ConfigStore, Db, Event, Extraction, IncomingCall, Placement, Talkgroup, Transcript, config::NotifyChannel, db, now_ms};
@@ -15,9 +15,18 @@ use sm_server::{Hub, QueueStats, SourceView, Submitted};
 use sm_speech::SpeechHint;
 use std::collections::BTreeMap;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::{AtomicI64, Ordering}};
 use std::time::Duration;
 use tokio::sync::{Notify, Semaphore};
+
+/// What became of a missed call.
+enum Late {
+    Read(Box<(Call, Talkgroup, Extraction, Option<Placement>)>),
+    /// Deleted meanwhile.
+    Gone,
+    /// The AI didn't get to it.
+    NotNow,
+}
 
 /// Calls in work at once. Speech and AI have their own, tighter limits.
 const IN_WORK: usize = 16;
@@ -30,6 +39,11 @@ const VOCABULARY: usize = 80;
 const CLEARER_BY: f64 = 0.6;
 /// Calls whose bit errors are remembered. A second copy comes within seconds.
 const COMPARED: usize = 500;
+/// A call the AI missed longer ago than this keeps the rules' reading, and the board hears only of the later ones.
+const CATCH_UP_MS: i64 = 24 * 3_600_000;
+const BOARD_CATCH_UP_MS: i64 = 2 * 3_600_000;
+/// Live calls go first. When they leave no room for this long, the rest waits for a quieter time.
+const LATE_WAIT: Duration = Duration::from_secs(180);
 
 #[derive(Clone)]
 pub struct Pipeline(Arc<Inner>);
@@ -49,6 +63,8 @@ pub struct Inner {
     parked: Semaphore,
     line: Line,
     sources: Mutex<BTreeMap<String, SourceView>>,
+    /// When the call was made that is being read again now, for the board's clock. 0 when none is.
+    behind: AtomicI64,
     /// How often failed calls were taken up again.
     retried: Mutex<std::collections::HashMap<i64, u32>>,
     /// Bit errors of the newest calls.
@@ -92,7 +108,7 @@ impl Pipeline {
         let clips = sm_server::clip::Key::open(p.cfg.data_dir())?;
         Ok(Self(Arc::new(Inner {
             cfg: p.cfg, db: p.db, bus: p.bus, speech: p.speech, ai: p.ai, geo: p.geo, cad: p.cad, alerts, discord, clips,
-            slots: Semaphore::new(IN_WORK), parked: Semaphore::new(MOST_PARKED), line: Line::default(), sources: Mutex::default(), intake: Default::default(), retried: Mutex::default(), errors: Mutex::default(), busy: Busy::default(),
+            slots: Semaphore::new(IN_WORK), parked: Semaphore::new(MOST_PARKED), line: Line::default(), sources: Mutex::default(), intake: Default::default(), retried: Mutex::default(), errors: Mutex::default(), busy: Busy::default(), behind: AtomicI64::new(0),
         })))
     }
 
@@ -285,11 +301,8 @@ impl Pipeline {
             self.set_status(id, CallStatus::Done).await?;
             return Ok(());
         }
-        let mut ex = self.understand(&call, &tg).await?;
-        let placement = if tg.map { self.locate(&call, &tg, &ex).await } else { None };
-        for part in ex.others.iter_mut().filter(|_| tg.map) {
-            part.placement = self.locate(&call, &tg, part).await;
-        }
+        let mut ex = self.ai.extract(&self.question(&call, &tg).await?).await;
+        let placement = self.places(&call, &tg, &mut ex).await;
         let min = self.cfg.get().geo.min_confidence;
         let keywords = self.alerts.keywords_in(&call.transcript);
         let stored = ex.clone();
@@ -316,6 +329,98 @@ impl Pipeline {
                 tracing::debug!("Call {id} keeps its recording for now: {e:#}");
             }
         });
+        Ok(())
+    }
+
+    /// Where the call is, and each of the others read out in it.
+    async fn places(&self, call: &Call, tg: &Talkgroup, ex: &mut Extraction) -> Option<Placement> {
+        if !tg.map {
+            return None;
+        }
+        let placement = self.locate(call, tg, ex).await;
+        for part in &mut ex.others {
+            part.placement = self.locate(call, tg, part).await;
+        }
+        placement
+    }
+
+    /// Calls that came in while the AI was paused or down are read again, oldest first, once it answers.
+    pub async fn catch_up(&self) -> Result<()> {
+        if !self.ai.is_ready() {
+            return Ok(());
+        }
+        let now = now_ms();
+        let missed = self.db.read_async(move |c| store::missed(c, now - CATCH_UP_MS)).await?;
+        let (all, mut done, mut told) = (missed.len(), 0, false);
+        // Several are read side by side, but they come out, and reach the board, in the order they were made.
+        let ids: Vec<i64> = missed.iter().map(|(id, _)| *id).collect();
+        let mut read = stream::iter(ids).map(|id| { let me = self.clone(); async move { caught(me.read_late(id)).await } }).buffered(self.ai.late_at_once()).boxed();
+        for (n, (id, at)) in missed.into_iter().enumerate() {
+            // The board's clock stands still at this call, or what is opened now would close before the next is read.
+            self.behind.store(if now_ms() - at < BOARD_CATCH_UP_MS { at } else { 0 }, Ordering::Relaxed);
+            let Some(late) = read.next().await else { break };
+            let kept = match late {
+                Ok(Late::Read(r)) => self.keep_late(*r).await.map(|()| true),
+                Ok(Late::Gone) => Ok(true),
+                Ok(Late::NotNow) => Ok(false),
+                Err(e) => Err(e),
+            };
+            match kept {
+                Ok(true) => done += 1,
+                // It went away again; the rest waits.
+                Ok(false) => break,
+                Err(e) => {
+                    tracing::warn!("Call {id} keeps the rules' reading: {e:#}");
+                    if let Err(e) = self.save(id, move |tx| store::not_missed(tx, id)).await {
+                        tracing::error!("Couldn't record that: {e:#}");
+                        break;
+                    }
+                }
+            }
+            if done == 1 {
+                tracing::info!("The AI is back and reads {all} calls it missed");
+            }
+            self.bus.progress("catchup", format!("The AI reads calls it missed: {} of {all}", n + 1), Some((n + 1) as f32 / all as f32));
+            told = true;
+        }
+        self.behind.store(0, Ordering::Relaxed);
+        if told {
+            self.bus.finished("catchup", format!("The AI read {done} calls it missed"), None);
+        }
+        Ok(())
+    }
+    /// What time it is for the board: that of the calls it hears about.
+    pub fn board_time(&self) -> i64 {
+        match self.behind.load(Ordering::Relaxed) { 0 => now_ms(), at => at.min(now_ms()) }
+    }
+
+    async fn read_late(&self, id: i64) -> Result<Late> {
+        let Some((call, tg, _)) = self.db.read_async(move |c| store::for_work(c, id)).await? else { return Ok(Late::Gone) };
+        let question = self.question(&call, &tg).await?;
+        let Ok(mut ex) = tokio::time::timeout(LATE_WAIT, self.ai.extract_late(&question)).await else { return Ok(Late::NotNow) };
+        if ex.missed {
+            return Ok(Late::NotNow);
+        }
+        let placement = self.places(&call, &tg, &mut ex).await;
+        Ok(Late::Read(Box::new((call, tg, ex, placement))))
+    }
+    /// Nobody is alerted: it isn't news any more.
+    async fn keep_late(&self, (call, tg, ex, placement): (Call, Talkgroup, Extraction, Option<Placement>)) -> Result<()> {
+        let id = call.id;
+        let (min, keywords, text, stored) = (self.cfg.get().geo.min_confidence, self.alerts.keywords_in(&call.transcript), call.transcript.clone(), ex.clone());
+        let (ours, call) = self.db.write_async(move |tx| {
+            let ours = store::is_as_read(tx, id, &text)?;
+            if ours { store::understanding(tx, id, &stored, placement.as_ref(), min, &keywords)? } else { store::not_missed(tx, id)? }
+            Ok((ours, db::call(tx, id)?))
+        }).await?;
+        let Some(mut call) = call else { return Ok(()) };
+        if ours && tg.cad && self.cfg.get().cad.enabled && call.incident_id.is_none() && now_ms() - call.started_at < BOARD_CATCH_UP_MS {
+            match self.cad.handle_late(&call, &ex).await {
+                Ok(on) => call.incident_id = on,
+                Err(e) => tracing::error!("The board couldn't take call {id}: {e:#}"),
+            }
+        }
+        self.bus.send(Event::CallUpdated(Box::new(call)));
         Ok(())
     }
 
@@ -441,17 +546,16 @@ impl Pipeline {
         }
     }
 
-    async fn understand(&self, call: &Call, tg: &Talkgroup) -> Result<Extraction> {
+    async fn question(&self, call: &Call, tg: &Talkgroup) -> Result<sm_ai::ExtractRequest> {
         let open = self.db.read_async({
             let (since, sys, tgid) = (now_ms() - 3 * 3_600_000, call.system_id, call.tgid);
             move |c| store::open_incidents(c, sys, tgid, since)
         }).await?;
-        let req = sm_ai::ExtractRequest {
+        Ok(sm_ai::ExtractRequest {
             transcript: call.transcript.clone(), tg_label: call.tg_label.clone(), tg_name: call.tg_name.clone(), service: tg.service, role: tg.role, area: tg.area.clone(),
             radio_aliases: call.sources.iter().filter_map(|s| s.alias.clone()).collect(), tones: !call.tones.is_empty(),
             local_time: crate::clock::local(&self.cfg.get().site.timezone, call.started_at, "%a %H:%M"), open_incidents: open,
-        };
-        Ok(self.ai.extract(&req).await)
+        })
     }
 
     /// The best answer among the places mentioned.
@@ -608,7 +712,7 @@ impl Hub for Pipeline {
 }
 
 /// A mistake in the program costs one call, which then counts as failed instead of being worked on forever.
-async fn caught(work: impl Future<Output = Result<()>>) -> Result<()> {
+async fn caught<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     std::panic::AssertUnwindSafe(work).catch_unwind().await.unwrap_or_else(|why| {
         let why = why.downcast_ref::<String>().map(String::as_str).or_else(|| why.downcast_ref::<&str>().copied()).unwrap_or("no reason given");
         anyhow::bail!("Scanner Map stumbled over this call, please report it: {why}")
@@ -712,7 +816,7 @@ mod tests {
     #[tokio::test]
     async fn a_mistake_in_the_program_fails_one_call_and_nothing_hangs() {
         assert!(caught(async { Ok(()) }).await.is_ok());
-        assert_eq!(caught(async { anyhow::bail!("no words") }).await.unwrap_err().to_string(), "no words");
+        assert_eq!(caught::<()>(async { anyhow::bail!("no words") }).await.unwrap_err().to_string(), "no words");
         let words: Vec<u8> = vec![];
         let why = caught(async { if words[4] == 0 { Ok(()) } else { anyhow::bail!("never") } }).await.unwrap_err().to_string();
         assert!(why.starts_with("Scanner Map stumbled over this call") && why.contains("index is 4"), "{why}");

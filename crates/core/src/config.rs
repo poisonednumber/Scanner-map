@@ -275,6 +275,8 @@ pub struct Ai {
     pub concurrency: u32,
     pub timeout_s: u32,
     pub paused: bool,
+    /// The hourly summary covers only these talkgroups, as "system:number"; empty is all of them.
+    pub summary_talkgroups: Vec<String>,
     /// Others that step in when this one is off, in this order, or share the work.
     pub backups: Vec<AiBackup>,
 }
@@ -306,7 +308,7 @@ impl Default for Ai {
     fn default() -> Self {
         Self {
             provider: "off".into(), model: String::new(), accel: "auto".into(), url: String::new(), api_key: String::new(),
-            context_tokens: 8192, concurrency: 0, timeout_s: 45, paused: false, backups: vec![],
+            context_tokens: 8192, concurrency: 0, timeout_s: 45, paused: false, summary_talkgroups: vec![], backups: vec![],
         }
     }
 }

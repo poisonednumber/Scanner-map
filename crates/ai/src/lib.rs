@@ -154,18 +154,36 @@ impl Ai {
 
     /// Reads one transcript. Never fails: whatever goes wrong with the model, the rules' reading comes back.
     pub async fn extract(&self, req: &ExtractRequest) -> Extraction {
+        self.read(req, Prio::Normal).await
+    }
+    /// The same for a call the AI missed, behind everything that comes in now. Still `missed` when it didn't get to it.
+    pub async fn extract_late(&self, req: &ExtractRequest) -> Extraction {
+        self.read(req, Prio::Low).await
+    }
+    /// How many of those to have in work: one place stays free, so a call that comes in now doesn't wait for one to end.
+    pub fn late_at_once(&self) -> usize {
+        self.places(&self.0.cfg.get().ai).saturating_sub(1).max(1)
+    }
+
+    async fn read(&self, req: &ExtractRequest, prio: Prio) -> Extraction {
         let by_rules = rules::extract(req);
         let cfg = self.0.cfg.get();
-        let slots = self.places(&cfg.ai);
-        if self.unavailable(&cfg.ai).is_some() || rules::is_trivial(&by_rules, &req.transcript) || self.0.queue.load().1 >= MAX_WAITING * slots {
+        if rules::is_trivial(&by_rules, &req.transcript) {
             return by_rules;
         }
+        // Off by choice misses nothing.
+        let away = || matches!(self.unavailable(&self.0.cfg.get().ai), Some(Off::Paused | Off::Cooling));
+        let slots = self.places(&cfg.ai);
+        if self.unavailable(&cfg.ai).is_some() || self.0.queue.load().1 >= MAX_WAITING * slots {
+            return Extraction { missed: away() || prio == Prio::Low, ..by_rules };
+        }
         let (system, user) = (prompt::extract_system(), prompt::extract_user(req));
-        match self.structured(&system, &user, &prompt::extract_schema(), Prio::Normal, EXTRACT_TOKENS).await {
+        match self.structured(&system, &user, &prompt::extract_schema(), prio, EXTRACT_TOKENS).await {
             Ok(v) => check::merge(&v, &req.transcript, by_rules),
             Err(e) => {
                 tracing::debug!("The rules read this call instead of the AI: {e:#}");
-                by_rules
+                // One odd answer would come again; a server that is gone comes back.
+                Extraction { missed: away() || e.is::<Busy>(), ..by_rules }
             }
         }
     }
@@ -412,9 +430,10 @@ impl Ai {
         self.0.bus.send(Event::StatusChanged);
     }
 
-    /// Whole lines that fit in the model's window beside the prompt and the answer.
+    /// Whole lines that fit in the model's window beside the prompt and the answer. Dispatch talk is full of numbers and
+    /// names: about 1.75 characters make a token, measured on real calls. Too much makes the server refuse it all.
     fn fitting(&self, lines: &str, keep_start: bool) -> String {
-        let budget = (self.0.cfg.get().ai.context_tokens.max(2048) as usize - 1200).saturating_sub(ANSWER_TOKENS as usize).max(500) * 3;
+        let budget = (self.0.cfg.get().ai.context_tokens.max(2048) as usize - 1200).saturating_sub(ANSWER_TOKENS as usize).max(500) * 8 / 5;
         let mut used = 0;
         let mut fits = |l: &&str| { used += l.len() + 1; used <= budget };
         if keep_start { lines.lines().take_while(&mut fits).collect::<Vec<_>>().join("\n") } else {
@@ -436,7 +455,7 @@ fn off(cfg: &config::Ai) -> Option<Off> {
 }
 
 fn slots(cfg: &config::Ai) -> usize {
-    match (cfg.concurrency, cfg.provider.as_str()) { (0, "openai" | "anthropic") => 4, (0, _) => 1, (n, _) => n.min(32) as usize }
+    match (cfg.concurrency, cfg.provider.as_str()) { (0, "openai") if client::at_home(&cfg.url) => 1, (0, "openai" | "anthropic") => 4, (0, _) => 1, (n, _) => n.min(32) as usize }
 }
 
 /// Takes out references to calls that weren't in the list.

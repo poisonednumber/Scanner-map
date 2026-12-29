@@ -3,7 +3,7 @@
 use crate::pipeline::Pipeline;
 use anyhow::Result;
 use serde_json::json;
-use sm_core::{ConfigStore, Db, Event, db, now_ms};
+use sm_core::{ConfigStore, Db, Event, now_ms};
 use sm_server::{App, moving};
 use sm_storage::{Store, archive::Archive};
 use std::path::Path;
@@ -14,7 +14,8 @@ const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 
 pub fn start(app: App, p: Pipeline) {
-    every(Duration::from_secs(20), p.clone(), |p| async move { p.cad.tick(now_ms()).await });
+    every(Duration::from_secs(20), p.clone(), |p| async move { p.cad.tick(p.board_time()).await });
+    every(Duration::from_secs(20), p.clone(), |p| async move { p.catch_up().await });
     every(Duration::from_secs(20), p.clone(), |p| async move { p.cad.help(now_ms()).await });
     every(Duration::from_secs(600), p.clone(), |p| async move { retry_failed(&p).await });
     every(Duration::from_secs(3600), app.clone(), |a| async move {
@@ -156,7 +157,8 @@ async fn summarize(app: App, p: Pipeline) -> Result<()> {
         return Ok(());
     }
     let since = now_ms() - HOUR_MS;
-    let calls = app.db.read_async(move |c| db::calls(c, "WHERE c.started_at>=?1 AND c.transcript<>'' AND c.priority IS NOT NULL ORDER BY c.priority,c.started_at DESC LIMIT 80", &[&since])).await?;
+    let only = cfg.ai.summary_talkgroups.clone();
+    let calls = app.db.read_async(move |c| crate::store::for_summary(c, since, &only)).await?;
     let lines: Vec<String> = calls.iter().map(|c| {
         format!("[#{}] {} | {}{} | {}", c.id, crate::clock::local(&cfg.site.timezone, c.started_at, "%H:%M"), c.tg_label, c.placement.as_ref().map(|p| format!(" | {}", p.label)).unwrap_or_default(), c.transcript)
     }).collect();
@@ -205,6 +207,7 @@ async fn update(app: &App) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sm_core::db;
 
     #[tokio::test]
     async fn old_calls_go_with_their_audio_and_starred_stay() {

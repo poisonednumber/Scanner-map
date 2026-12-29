@@ -91,7 +91,7 @@ async fn forget(app: &App, id: i64) -> anyhow::Result<()> {
 async fn unplace(State(app): S, Admin(user): Admin, Path(id): Path<i64>) -> ApiResult<Call> {
     forget(&app, id).await?;
     let was = pin(&app, id).await?;
-    let call = change_call(&app, id, move |tx| Ok(tx.execute("UPDATE calls SET lat=NULL,lon=NULL,placement=NULL WHERE id=?1", [id]).map(drop)?)).await?;
+    let call = change_call(&app, id, move |tx| Ok(tx.execute("UPDATE calls SET lat=NULL,lon=NULL,placement=NULL,extraction=json_remove(extraction,'$.missed') WHERE id=?1", [id]).map(drop)?)).await?;
     app.cad.pin_moved(id, was, &user.username).await?;
     Ok(call)
 }

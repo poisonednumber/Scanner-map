@@ -5,7 +5,7 @@ export const settingLabels: Record<string, string[]> = {
   sources: ['Shortest call, in seconds', 'Same call heard twice, within seconds', "Delete files once they're read", 'Folder on this computer'],
   speech: ['Transcribers on this computer', 'When it helps', 'Behind means a call waits longer than', 'What it runs', 'Language', 'Hint with local street and unit names', 'More words to expect', 'Corrections', 'Listen for pager tones'],
   training: ['Learn from fixed transcripts', 'Who can fix transcripts', 'Fix button under calls on Discord', 'Start from', 'How long to learn'],
-  ai: ['Pause AI', 'What it is', 'When it works'],
+  ai: ['Pause AI', 'Talkgroups in the hourly summary', 'Context length', 'What it is', 'When it works'],
   places: ['LocationIQ key', 'Google key', 'Refresh street data every, in days'],
   incidents: ['Open incidents from radio traffic', 'Keep track of units', 'Write what happened on each incident', 'Close incidents that sound finished', 'Incidents listed twice'],
   checkup: ['Time to check', 'Calls', 'Closed incidents', 'Unit names', 'Empty calls', 'Run a checkup'],

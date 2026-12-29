@@ -192,7 +192,7 @@ fn one(src: &str, req: &ExtractRequest) -> Extraction {
         category: kind.map(|k| k.category.to_string()),
         priority,
         service: kind.map(|k| k.service).filter(|s| *s != Service::Other).or(Some(req.service).filter(|s| *s != Service::Other)),
-        locations, units, incident_status, milestones, summary, channel: channel(src).map(|c| c.0), others: vec![], placement: None, by: "rules".into(),
+        locations, units, incident_status, milestones, summary, channel: channel(src).map(|c| c.0), others: vec![], placement: None, by: "rules".into(), missed: false,
     }
 }
 

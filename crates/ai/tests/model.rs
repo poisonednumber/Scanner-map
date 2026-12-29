@@ -93,13 +93,13 @@ async fn every_provider_is_asked_its_own_way() {
 #[tokio::test]
 async fn picky_servers_get_a_plainer_request_and_it_is_remembered() {
     let no = (400, "", json!({ "error": { "message": "unknown field" } }).to_string());
-    let s = server(vec![no.clone(), no, (200, "", openai(&format!("<think>hm</think>```json\n{}\n```", form())))], Duration::ZERO).await;
+    let s = server(vec![no.clone(), no.clone(), no, (200, "", openai(&format!("<think>hm</think>```json\n{}\n```", form())))], Duration::ZERO).await;
     let (ai, _cfg, _dir) = ai("openai", &s.url, |_| {});
     assert_eq!(ai.extract(&req()).await.by, "ai");
     assert_eq!(ai.extract(&req()).await.by, "ai");
     let seen = s.seen.lock().unwrap();
-    assert_eq!(seen.len(), 4);
-    assert_eq!(seen[3].1["response_format"]["type"], "json_object");
+    assert_eq!(seen.len(), 5);
+    assert_eq!(seen[4].1["response_format"]["type"], "json_object");
 }
 
 #[tokio::test]
@@ -194,4 +194,28 @@ async fn sharing_ones_work_at_the_same_time() {
     for w in work { w.await.unwrap(); }
     assert_eq!((a.seen.lock().unwrap().len(), b.seen.lock().unwrap().len()), (3, 3));
     assert!(start.elapsed() < Duration::from_millis(330), "{:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn a_call_is_missed_only_when_the_ai_was_away() {
+    let good = server(vec![(200, "", openai(&form()))], Duration::ZERO).await;
+    let (a, cfg, _d) = ai("openai", &good.url, |c| c.paused = true);
+    let ex = a.extract(&req()).await;
+    assert!(ex.missed && ex.by == "rules");
+    assert!(a.extract_late(&req()).await.missed, "still paused");
+    let chatter = ExtractRequest { transcript: "10-4.".into(), ..Default::default() };
+    assert!(!a.extract(&chatter).await.missed, "the AI wouldn't have been asked");
+    cfg.update(|c| c.ai.paused = false).unwrap();
+    let ex = a.extract_late(&req()).await;
+    assert!(!ex.missed && ex.by == "ai");
+    cfg.update(|c| c.ai.provider = "off".into()).unwrap();
+    assert!(!a.extract(&req()).await.missed, "off by choice");
+
+    let down = server(vec![(503, "", "loading".into())], Duration::ZERO).await;
+    let (a, _cfg, _d) = ai("openai", &down.url, |_| {});
+    assert!(a.extract(&req()).await.missed, "the one that finds out");
+    assert!(a.extract(&req()).await.missed, "and those after it");
+    let odd = server(vec![(200, "", openai("no idea"))], Duration::ZERO).await;
+    let (a, _cfg, _d) = ai("openai", &odd.url, |_| {});
+    assert!(!a.extract(&req()).await.missed, "it would say the same again");
 }

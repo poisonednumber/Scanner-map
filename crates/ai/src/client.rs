@@ -105,7 +105,7 @@ impl Client {
 }
 
 fn levels(kind: Kind) -> usize {
-    match kind { Kind::Ollama => 1, Kind::OpenAi | Kind::Local => 4, Kind::Anthropic => 3 }
+    match kind { Kind::Ollama => 1, Kind::OpenAi | Kind::Local => 5, Kind::Anthropic => 3 }
 }
 
 /// What the server said, short and without our key should it be echoed.
@@ -147,6 +147,18 @@ fn chat_url(raw: &str) -> String {
     }
     let bare = !u.split_once("://").is_some_and(|(_, rest)| rest.contains('/'));
     if bare { format!("{u}/v1/chat/completions") } else { format!("{u}/chat/completions") }
+}
+
+/// A server on this computer or the home network, such as LM Studio: one graphics card, so one question at a time.
+pub fn at_home(url: &str) -> bool {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
+    let host = rest.split(['/', '?']).next().unwrap_or_default();
+    let host = match host.strip_prefix('[') { Some(v6) => v6.split(']').next().unwrap_or_default(), None => host.split(':').next().unwrap_or_default() };
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(a)) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        Ok(std::net::IpAddr::V6(a)) => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
+        Err(_) => !host.is_empty() && (!host.contains('.') || [".local", ".lan", ".home.arpa", ".internal"].iter().any(|e| host.to_lowercase().ends_with(e))),
+    }
 }
 
 fn base(raw: &str, default: &str) -> String {
@@ -194,7 +206,7 @@ fn request(t: &Target, p: &Prompt, level: usize) -> (String, Value) {
             let thinks = official && (t.model.starts_with("gpt-5") || t.model.starts_with('o'));
             let mut b = json!({ "model": if t.model.is_empty() { "default" } else { &t.model }, "messages": messages });
             b[if official { "max_completion_tokens" } else { "max_tokens" }] = (p.max_tokens + if thinks { THINKING_ROOM } else { 0 }).into();
-            if level == 0 {
+            if level <= 1 {
                 if thinks {
                     b["reasoning_effort"] = "low".into();
                 } else {
@@ -202,11 +214,15 @@ fn request(t: &Target, p: &Prompt, level: usize) -> (String, Value) {
                 }
                 if !official {
                     b["chat_template_kwargs"] = json!({ "enable_thinking": false });
+                    // LM Studio ignores the line above and only listens to this. Others know no "none" and refuse it, hence a level of its own.
+                    if level == 0 && t.kind == Kind::OpenAi {
+                        b["reasoning_effort"] = "none".into();
+                    }
                 }
             }
             match (p.schema, level) {
-                (Some(s), 0 | 1) => b["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": "answer", "strict": true, "schema": strict(s) } }),
-                (Some(_), 2) => b["response_format"] = json!({ "type": "json_object" }),
+                (Some(s), 0..=2) => b["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": "answer", "strict": true, "schema": strict(s) } }),
+                (Some(_), 3) => b["response_format"] = json!({ "type": "json_object" }),
                 _ => {}
             }
             (chat_url(if t.url.is_empty() { "https://api.openai.com" } else { &t.url }), b)
@@ -282,6 +298,28 @@ mod tests {
             assert!(b.get("thinking").is_none() && b["output_config"]["effort"] == "low", "{m}");
         }
         assert!(request(&t("claude-haiku-4-5"), &p, 1).1.get("output_config").is_none());
+    }
+
+    #[test]
+    fn lm_studio_is_told_not_to_think_in_its_own_way() {
+        let t = |kind, url: &str| Target { kind, url: url.into(), key: String::new(), model: "gemma-4".into(), context: 8192, timeout: Duration::from_secs(1) };
+        let p = Prompt { system: "s", user: "u", schema: None, max_tokens: 10 };
+        let effort = |kind, url: &str, level| request(&t(kind, url), &p, level).1.get("reasoning_effort").cloned();
+        assert_eq!(effort(Kind::OpenAi, "http://localhost:1234/v1", 0), Some("none".into()));
+        // A server that refuses the word still gets the other switch.
+        let plainer = request(&t(Kind::OpenAi, "http://localhost:1234/v1"), &p, 1).1;
+        assert!(plainer.get("reasoning_effort").is_none() && plainer["chat_template_kwargs"]["enable_thinking"] == false);
+        assert_eq!((effort(Kind::OpenAi, "https://api.openai.com/v1", 0), effort(Kind::Local, "http://127.0.0.1:9", 0)), (None, None));
+    }
+
+    #[test]
+    fn knows_a_server_at_home() {
+        for u in ["http://localhost:1234/v1", "localhost:1234", "http://10.0.0.5:9", "192.168.1.4", "http://[::1]:1234/v1", "http://tower:1234", "http://gpu.local/v1"] {
+            assert!(at_home(u), "{u}");
+        }
+        for u in ["", "https://api.openai.com/v1", "https://openrouter.ai/api/v1", "http://8.8.8.8:1234"] {
+            assert!(!at_home(u), "{u}");
+        }
     }
 
     #[test]

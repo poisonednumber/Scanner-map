@@ -529,3 +529,73 @@ async fn fixes_are_kept_to_learn_from_and_only_the_kit_gets_them() {
     assert_eq!(p.ask(Method::DELETE, &format!("/api/calls/{id}"), None).await.0, StatusCode::OK);
     assert_eq!(p.get("/api/training").await["ready"], 0);
 }
+
+/// A model that finds the same thing in every call. Also tells the most it was asked at once.
+fn pretend_ai() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", l.local_addr().unwrap());
+    let found = json!({ "related": true, "calls": [{ "new_dispatch": true, "type": "Glitter incident", "category": "other", "priority": "p3", "locations": [{ "house_number": "8630", "street": "Fenton Street" }], "units": [{ "name": "Engine 74", "status": "dispatched" }], "summary": "Glitter at 8630 Fenton Street." }] });
+    let body = json!({ "choices": [{ "message": { "content": found.to_string() }, "finish_reason": "stop" }] }).to_string();
+    let (now, most) = (std::sync::Arc::new(AtomicUsize::new(0)), std::sync::Arc::new(AtomicUsize::new(0)));
+    let seen = most.clone();
+    std::thread::spawn(move || for mut s in l.incoming().flatten() {
+        let (body, now, most) = (body.clone(), now.clone(), most.clone());
+        std::thread::spawn(move || {
+        let (mut got, mut part) = (vec![], [0; 8192]);
+        loop {
+            let n = s.read(&mut part).unwrap_or(0);
+            got.extend_from_slice(&part[..n]);
+            let text = String::from_utf8_lossy(&got).into_owned();
+            let Some((head, sent)) = text.split_once("\r\n\r\n") else { if n == 0 { break } else { continue } };
+            let want: usize = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").map(|v| v.trim().parse().unwrap())).unwrap_or(0);
+            if n == 0 || sent.len() >= want { break }
+        }
+        most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+        std::thread::sleep(Duration::from_millis(200));
+        now.fetch_sub(1, SeqCst);
+        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        });
+    });
+    (url, seen)
+}
+
+#[tokio::test]
+async fn calls_the_ai_missed_are_read_when_it_is_back() {
+    let p = Program::start().await;
+    let key = p.admin_with_key().await;
+    let mut cfg = p.get("/api/config").await;
+    cfg["ai"]["provider"] = json!("openai");
+    let (url, most) = pretend_ai();
+    cfg["ai"]["url"] = json!(url);
+    cfg["ai"]["concurrency"] = json!(4);
+    cfg["ai"]["paused"] = json!(true);
+    assert_eq!(p.ask(Method::PUT, "/api/config", Some(cfg)).await.0, 200);
+    p.post("/api/alert-rules", json!({ "name": "All", "enabled": true, "match": { "talkgroups": [{ "systemId": 1, "tgid": 101 }], "emergencyOnly": false }, "channels": [], "sound": true, "cooldownMin": 0 })).await;
+    for (tg, street) in [(101, "Fenton"), (102, "Thayer"), (103, "Cameron"), (104, "Spring"), (105, "Ellsworth")] {
+        let call = sdrtrunk(&key, tg, now_s()).text("transcript", format!("Engine 74, respond to 8630 {street} Street for the sparkly thing."));
+        assert_eq!(p.upload("/api/call-upload", call).await.0, 200);
+    }
+    let of = |all: &[Value], tg: i64| all.iter().find(|c| c["tgid"] == tg).unwrap().clone();
+    let all = p.finished(5).await;
+    assert_ne!(of(&all, 101)["incidentType"], "Glitter incident", "the rules read it");
+    let alerts = p.get("/api/alerts").await["alerts"].as_array().unwrap().len();
+    // Somebody already looked after this one.
+    let theirs = of(&all, 102);
+    assert_eq!(p.ask(Method::DELETE, &format!("/api/calls/{}/place", theirs["id"]), None).await.0, 200);
+
+    p.post("/api/ai/pause", json!({ "paused": false })).await;
+    let mut now = Value::Null;
+    for _ in 0..600 {
+        now = of(p.get("/api/calls").await["calls"].as_array().unwrap(), 101);
+        if now["incidentType"] == "Glitter incident" && !now["incidentId"].is_null() { break }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(now["incidentType"], "Glitter incident", "{now}");
+    assert!(most.load(std::sync::atomic::Ordering::SeqCst) >= 2, "several are read at once");
+    let i = p.get(&format!("/api/incidents/{}", now["incidentId"])).await;
+    assert!(i.to_string().contains("Glitter incident"), "{i}");
+    assert_eq!(of(p.get("/api/calls").await["calls"].as_array().unwrap(), 102)["incidentType"], theirs["incidentType"]);
+    assert_eq!(p.get("/api/alerts").await["alerts"].as_array().unwrap().len(), alerts, "old calls alert nobody");
+}
