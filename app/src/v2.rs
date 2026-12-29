@@ -598,6 +598,8 @@ fn settings(env: &HashMap<String, String>, cfg: &ConfigStore) -> Result<()> {
             c.speech.url = url;
             c.speech.api_key = get("ICAD_API_KEY").unwrap_or_default();
             c.speech.remote_model = get("ICAD_PROFILE").unwrap_or_default();
+            // Left empty, version 2 sent ten at once.
+            c.speech.concurrency = num("MAX_CONCURRENT_TRANSCRIPTIONS").filter(|n| *n >= 1.0).map_or(10, |n| n as u32);
         }
         if c.cad.agency_prefixes.is_empty() && let Some(list) = get("CAD_AGENCY_PREFIXES") {
             // "CCFD=Cypress Creek FD|SFD=Spring FD"; the longest first, as the first that fits counts.
@@ -613,6 +615,18 @@ fn settings(env: &HashMap<String, String>, cfg: &ConfigStore) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn as_many_calls_are_sent_to_icad_at_once_as_before() {
+        for (said, want) in [("", 10), ("6", 6), ("0", 10)] {
+            let dir = tempfile::tempdir().unwrap();
+            let cfg = ConfigStore::open(&dir.path().join("config.toml")).unwrap();
+            let env = [("TRANSCRIPTION_MODE", "icad"), ("ICAD_URL", "http://10.0.0.5:9912"), ("MAX_CONCURRENT_TRANSCRIPTIONS", said)].map(|(k, v)| (k.to_string(), v.to_string())).into();
+            settings(&env, &cfg).unwrap();
+            let c = cfg.get();
+            assert_eq!((c.speech.provider.as_str(), c.speech.concurrency), ("icad", want), "{said:?}");
+        }
+    }
 
     #[test]
     fn tells_a_recordings_length_from_its_start() {
