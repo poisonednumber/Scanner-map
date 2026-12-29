@@ -95,6 +95,15 @@ impl Cad {
 
     /// [`handle`](Self::handle) with a given present, for replaying recorded traffic.
     pub async fn handle_at(&self, call: &Call, ex: &Extraction, now: i64) -> Result<Option<i64>> {
+        self.take(call, ex, now, false).await
+    }
+
+    /// A call read long after it was made, put where it would have gone then.
+    pub async fn handle_late(&self, call: &Call, ex: &Extraction) -> Result<Option<i64>> {
+        self.take(call, ex, call.started_at, true).await
+    }
+
+    async fn take(&self, call: &Call, ex: &Extraction, now: i64, late: bool) -> Result<Option<i64>> {
         let cfg = self.0.cfg.get();
         // Redoing a call that is already on the board must not count its news twice.
         if !cfg.cad.enabled || call.incident_id.is_some() {
@@ -109,18 +118,22 @@ impl Cad {
             if n > 0 {
                 call.placement = part.placement.clone();
             }
-            let id = self.one(call, part.clone(), cfg.clone(), fresh, n == 0).await?;
+            let id = self.one(call, part.clone(), cfg.clone(), When { fresh, late }, n == 0).await?;
             main = main.or(id);
         }
         Ok(main)
     }
 
-    async fn one(&self, call: Call, ex: Extraction, cfg: Arc<config::Config>, fresh: bool, link: bool) -> Result<Option<i64>> {
+    async fn one(&self, call: Call, ex: Extraction, cfg: Arc<config::Config>, when: When, link: bool) -> Result<Option<i64>> {
         let (c, x, conf) = (call.clone(), ex.clone(), cfg.clone());
         let look = self.0.db.write_async(move |tx| {
             let mut facts = facts::gather(tx, &c, &x, &conf)?;
             facts.service = board::service_of(facts.service, x.category.as_deref());
-            let open = matching::open(tx)?;
+            let mut open = matching::open(tx)?;
+            // Talk that names nothing can't be about something that hadn't happened yet. A dispatch can: the rules may have opened it from a later call.
+            if when.late && !x.is_new_dispatch {
+                open.retain(|o| o.incident.opened_at <= facts.at + MINUTE);
+            }
             let verdict = matching::decide(tx, &open, &facts, &x)?;
             let candidates = match &verdict {
                 Verdict::Unclear(ids, _) => ids.iter().filter_map(|id| open.iter().find(|o| o.incident.id == *id)).map(|o| o.describe(facts.at)).collect(),
@@ -131,7 +144,7 @@ impl Cad {
         let verdict = self.settle(&call, look.verdict, &look.candidates).await;
         let news = self.0.db.write_async(move |tx| {
             let mut b = Board::new(tx, cfg.cad.track_units, cfg.geo.min_confidence);
-            let id = apply(&mut b, &look.facts, &ex, verdict, fresh)?;
+            let id = apply(&mut b, &look.facts, &ex, verdict, when.fresh)?;
             if let Some(id) = id.filter(|_| link) {
                 tx.execute("UPDATE calls SET incident_id=?1 WHERE id=?2", params![id, look.facts.call])?;
             }
@@ -213,6 +226,14 @@ fn rest_is_clear(i: &Incident, now: i64) -> Option<&str> {
 }
 
 /// Carries out what was decided.
+#[derive(Clone, Copy)]
+struct When {
+    /// Recent enough to open an incident.
+    fresh: bool,
+    /// Read after calls that were made later.
+    late: bool,
+}
+
 fn apply(b: &mut Board, f: &Facts, ex: &Extraction, verdict: Verdict, fresh: bool) -> Result<Option<i64>> {
     let id = match verdict {
         Verdict::One(id) => {

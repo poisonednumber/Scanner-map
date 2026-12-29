@@ -216,6 +216,9 @@ pub struct Extraction {
     pub placement: Option<Placement>,
     /// "rules" | "ai"
     pub by: String,
+    /// The AI was paused or out of reach, so the rules read this; it's read again when the AI is back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub missed: bool,
 }
 
 /// The only category keys used anywhere. The interface owns icon and colour.

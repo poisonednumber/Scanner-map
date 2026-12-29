@@ -124,7 +124,7 @@ export interface TrainingInfo {
 export interface SpeechHelper { enabled: boolean; when: string; name: string; provider: string; url: string; apiKey: string; remoteModel: string }
 export interface MoreSpeech { copies: number; reason: string }
 export interface Transcriber { name: string; done: number; tenSecondsIn: number | null; trouble: string | null }
-export interface AiConfig { provider: string; model: string; accel: string; url: string; apiKey: string; contextTokens: number; concurrency: number; timeoutS: number; paused: boolean; backups: AiBackup[] }
+export interface AiConfig { provider: string; model: string; accel: string; url: string; apiKey: string; contextTokens: number; concurrency: number; timeoutS: number; paused: boolean; summaryTalkgroups: string[]; backups: AiBackup[] }
 export interface AiBackup { enabled: boolean; name: string; provider: string; url: string; apiKey: string; model: string; share: boolean }
 export interface AiSource { name: string; role: 'main' | 'share' | 'backup'; done: number; avgMs: number; trouble: string | null }
 export interface Config {

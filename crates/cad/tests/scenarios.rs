@@ -71,6 +71,30 @@ async fn two_incidents_talked_about_in_turns() {
 }
 
 #[tokio::test]
+async fn calls_read_late_go_where_they_belonged() {
+    let r = Radio::new(None);
+    // Half an hour without the AI. Afterwards something else is going on, and Engine 19 is on it.
+    let now = r.say(1800, DISPATCH, CONSOLE, CHEST).await.unwrap();
+    r.say(1900, DISPATCH, 119, "Engine 19 on scene.").await;
+    // Something nobody can place, from before that, isn't about it.
+    assert_eq!(r.say_behind(60, DISPATCH, 555, "We'll need a hand with the stairs, patient is conscious.").await, None);
+    // The fire they missed is opened at its own time, and its crew follows.
+    let fire = r.say_behind(100, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    assert_ne!(fire, now);
+    assert_eq!(r.incident(fire).opened_at, r.t0 + 100_000);
+    r.wait_until(100).await;
+    assert_eq!(r.say_behind(200, DISPATCH, 101, "Engine 74 responding.").await, Some(fire));
+    // What Engine 19 did before the news about it changes nothing.
+    r.say_behind(300, DISPATCH, 119, "Engine 19 is in service.").await;
+    assert_eq!((r.unit("E19").status, r.unit("E19").incident_id), (UnitStatus::OnScene, Some(now)));
+    // The dispatch of the incident that is known already isn't a second one.
+    assert_eq!(r.say_behind(1790, DISPATCH, CONSOLE, CHEST).await, Some(now));
+    assert_eq!(r.open().len(), 2);
+    r.wait_until(200 + 3 * 3600).await;
+    assert!(r.open().is_empty());
+}
+
+#[tokio::test]
 async fn units_sent_to_a_channel_are_followed_there() {
     let r = Radio::new(None);
     r.sql(&format!("UPDATE talkgroups SET label='MCFR 7A4 Inc 10',name='7A4 Incident 10' WHERE tgid={TAC}"));

@@ -416,8 +416,9 @@ async fn alerts(State(app): S, _: Viewer, Query(q): Query<Limit>) -> ApiResult<V
 }
 
 /// The hour's incidents, worst first. Stored facts only, so it's instant and needs no AI.
-fn summary_items(c: &Connection, since: i64) -> anyhow::Result<Vec<Value>> {
-    let list = db::incidents(c, "WHERE i.updated_at>=?1 AND i.merged_into IS NULL AND i.priority<>'p4' ORDER BY i.priority, i.updated_at DESC LIMIT 12", &[&since])?;
+fn summary_items(c: &Connection, since: i64, only: &[String]) -> anyhow::Result<Vec<Value>> {
+    let heard_on = format!("EXISTS(SELECT 1 FROM calls c WHERE {} AND c.system_id||':'||c.tgid IN (SELECT value FROM json_each(?2)))", db::calls_of("i.id"));
+    let list = db::incidents(c, &format!("WHERE i.updated_at>=?1 AND i.merged_into IS NULL AND i.priority<>'p4' AND (?2='[]' OR {heard_on}) ORDER BY i.priority, i.updated_at DESC LIMIT 12"), &[&since, &serde_json::to_string(only)?])?;
     list.into_iter().map(|i| {
         let call: Option<i64> = c.query_row(&format!("SELECT c.id FROM calls c WHERE {} ORDER BY c.started_at LIMIT 1", db::calls_of("?1")), [i.id], |r| r.get(0)).optional()?;
         let title = match &i.address { Some(a) => format!("{} at {a}", i.incident_type), None => i.incident_type.clone() };
@@ -434,7 +435,8 @@ async fn summary(State(app): S, _: Viewer, Query(h): Query<Hours>) -> ApiResult<
         }
     }
     let since = h.since(1.0);
-    let items = app.db.read_async(move |c| summary_items(c, since)).await?;
+    let only = app.cfg.get().ai.summary_talkgroups.clone();
+    let items = app.db.read_async(move |c| summary_items(c, since, &only)).await?;
     Ok(Json(json!({ "at": now_ms(), "ai": false, "items": items })))
 }
 

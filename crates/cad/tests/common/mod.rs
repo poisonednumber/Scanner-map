@@ -87,6 +87,13 @@ impl Radio {
         self.say_late(at, at + 5000, tgid, radio, text, edit).await
     }
     pub async fn say_late(&self, at: i64, now: i64, tgid: i64, radio: i64, text: &str, edit: impl FnOnce(&mut Call)) -> Option<i64> {
+        self.heard(at, Some(now), tgid, radio, text, edit).await
+    }
+    /// The AI gets to this one only after what was said later.
+    pub async fn say_behind(&self, s: i64, tgid: i64, radio: i64, text: &str) -> Option<i64> {
+        self.heard(self.t0 + s * 1000, None, tgid, radio, text, |_| {}).await
+    }
+    async fn heard(&self, at: i64, now: Option<i64>, tgid: i64, radio: i64, text: &str, edit: impl FnOnce(&mut Call)) -> Option<i64> {
         let tg = self.db.read(|c| db::talkgroup(c, self.system.get(), tgid)).unwrap().unwrap();
         let ex = rules::extract(&ExtractRequest { transcript: text.into(), service: tg.service, role: tg.role, ..Default::default() });
         let spot = ex.locations.iter().find_map(|l| PLACES.iter().find(|p| l.text.to_lowercase().contains(&p.0.to_lowercase())));
@@ -102,7 +109,7 @@ impl Radio {
         }).unwrap();
         let mut call = self.db.read(|c| db::call(c, id)).unwrap().unwrap();
         edit(&mut call);
-        let got = self.cad.handle_at(&call, &ex, now).await.unwrap();
+        let got = match now { Some(now) => self.cad.handle_at(&call, &ex, now).await, None => self.cad.handle_late(&call, &ex).await }.unwrap();
         self.check(text);
         got
     }

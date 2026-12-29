@@ -56,6 +56,7 @@
     {#if c.provider === 'ollama'}<div class="row wrap"><button type="button" class="btn sm" onclick={findOllama}>Look for models</button></div>{/if}
     {#if c.provider !== 'ollama' && c.provider !== 'whisper_server'}<Field label="API key" hint="Kept on this computer and never shown again."><input class="input" type="password" autocomplete="off" bind:value={c.apiKey} /></Field>{/if}
     {#if c.provider !== 'whisper_server' && c.provider !== 'icad'}<Field label="Model"><input class="input" list="{kind}-models" value={remoteModel} oninput={(e) => setModel(e.currentTarget.value)} /><datalist id="{kind}-models">{#each ollama as m (m)}<option value={m}></option>{/each}</datalist></Field>{/if}
+    {#if kind === 'ai' && c.provider !== 'anthropic'}<Field label="Context length" hint="In tokens, as set where the model runs. In LM Studio it's the Context Length the model was loaded with. Too high here, and long questions are refused."><input class="input" type="number" min="2048" max="200000" step="1024" bind:value={settings.draft!.ai.contextTokens} /></Field>{/if}
   {/if}
   {#if note}<p class="notice warn" role="alert">{note}</p>{/if}
   {#if c.provider !== 'off' && c.provider !== 'upstream'}<Test what={kind} body={() => $state.snapshot(c)} />{/if}

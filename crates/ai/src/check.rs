@@ -215,7 +215,7 @@ fn call(v: &Value, said: &Said) -> Extraction {
         incident_status: text(v, "outcome").and_then(|s| IncidentStatus::parse(&s)),
         // A number that wasn't said gives a made-up summary away.
         summary: text(v, "summary").filter(|s| s.len() <= 300 && tokens(s).iter().filter(|w| w.bytes().all(|b| b.is_ascii_digit())).all(|n| said.number(n) || spelled(n, said))),
-        channel: None, milestones: vec![], others: vec![], placement: None, by: "ai".into(),
+        channel: None, milestones: vec![], others: vec![], placement: None, by: "ai".into(), missed: false,
     }
 }
 
@@ -287,7 +287,7 @@ fn join(ai: Extraction, r: Extraction) -> Extraction {
         service: r.service,
         incident_status: r.incident_status.or(ai.incident_status.filter(|_| !is_new)),
         summary: ai.summary.or(r.summary), incident_type,
-        locations, units, others: vec![], placement: None, by: "ai".into(),
+        locations, units, others: vec![], placement: None, by: "ai".into(), missed: false,
     }
 }
 
