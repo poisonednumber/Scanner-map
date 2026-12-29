@@ -303,6 +303,18 @@ async fn a_missing_intent_or_server_is_explained() {
 }
 
 #[tokio::test]
+async fn the_only_server_neednt_be_entered() {
+    let w = world(|d| { d.guild_id = String::new(); d.commands = true; }).await;
+    w.mock.rules.lock().unwrap().two_guilds = true;
+    assert!(w.bot.info().await.unwrap()["problems"].to_string().contains("Enter the server ID"));
+    assert!(w.cfg.get().notify.discord.guild_id.is_empty());
+    w.mock.rules.lock().unwrap().two_guilds = false;
+    let info = w.bot.info().await.unwrap();
+    assert!(info["ok"] == true && w.cfg.get().notify.discord.guild_id == mock::GUILD, "{info}");
+    w.connected().await;
+}
+
+#[tokio::test]
 async fn only_the_old_bots_channels_are_deleted() {
     let w = world(|d| d.enabled = false).await;
     for (id, kind, name, topic, parent) in [

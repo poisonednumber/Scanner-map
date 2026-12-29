@@ -479,12 +479,14 @@ pub struct ChannelRules {
     pub icons: bool,
     /// "off", "name", "number", "dispatch" (dispatch channels first) or "service" (police, fire, EMS, each with dispatch first).
     pub order: String,
+    /// Categories kept at the top of the server, in this order, by name. Anybody's, not only the bot's.
+    pub pinned: Vec<String>,
     /// Channels without a call for this many days are put aside until there is one. 0 is never.
     pub quiet_days: u32,
 }
 impl Default for ChannelRules {
     fn default() -> Self {
-        Self { pick: "all".into(), areas: vec![], services: vec![], talkgroups: vec![], names: "label".into(), icons: false, order: "off".into(), quiet_days: 0 }
+        Self { pick: "all".into(), areas: vec![], services: vec![], talkgroups: vec![], names: "label".into(), icons: false, order: "off".into(), pinned: vec![], quiet_days: 0 }
     }
 }
 
@@ -511,7 +513,7 @@ pub struct Discord {
     pub incident_threads: bool,
     /// How posted calls can be heard: "link" (to this website; the file when it has no public address), "file", "both" or "off".
     pub audio: String,
-    /// How posted calls look: "spaced" (each talker apart) or "compact" (a line each).
+    /// How posted calls look: "spaced" (each talker apart), "detailed" (that, with the type, tones and alert words) or "compact" (a line each).
     pub message_style: String,
     /// When each talker spoke and for how long.
     pub show_times: bool,

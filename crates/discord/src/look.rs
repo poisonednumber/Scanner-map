@@ -21,6 +21,8 @@ pub struct Can {
     pub fix: bool,
     /// Each talker apart, instead of a line each.
     pub spaced: bool,
+    /// With the type of call, tones, alert words and a link to Google Maps, colored by the most telling of those, as 2.0 did.
+    pub detailed: bool,
     pub times: bool,
     pub signal: Tell,
     /// The summary with details and links.
@@ -46,7 +48,7 @@ impl Can {
         let site = if site.starts_with("https://") || site.starts_with("http://") { site.into() } else { String::new() };
         let signal = match d.signal_note.as_str() { "off" => Tell::Never, "always" => Tell::Always, _ => Tell::Poor };
         Self {
-            site, buttons: d.commands || d.voice, voice: d.voice, ask: d.commands && d.ask_button, fix: false, spaced: d.message_style != "compact", times: d.show_times, signal,
+            site, buttons: d.commands || d.voice, voice: d.voice, ask: d.commands && d.ask_button, fix: false, spaced: d.message_style != "compact", detailed: d.message_style == "detailed", times: d.show_times, signal,
             full: d.summary_style != "short", stories: d.summary_stories.clamp(1, MOST_STORIES) as usize,
         }
     }
