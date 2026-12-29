@@ -146,6 +146,14 @@ impl Spot {
         self.number.is_some() && self.number == o.number && unplaced(self).compare(&unplaced(o)) == Match::Same
     }
 
+    /// "The Tommy Hill store" and "Tommy Hill" read as a street: one name begins with all of the other, and one is a place.
+    pub fn same_name(&self, o: &Self) -> bool {
+        let begins = |long: &str, short: &str| short.contains(' ') && long.strip_prefix(short).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+        let either = |a: &str, b: &str| begins(a, b) || begins(b, a);
+        let of = |s: &Self, o: &Self| s.place.as_deref().is_some_and(|p| o.streets.iter().chain(&o.place).any(|x| either(p, x)));
+        of(self, o) || of(o, self)
+    }
+
     /// One building, whatever flat was heard.
     pub fn same_building(&self, o: &Self) -> bool {
         let whole = |s: &Self| Self { apartment: None, ..s.clone() };

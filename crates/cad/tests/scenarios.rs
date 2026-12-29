@@ -3,7 +3,7 @@ mod common;
 
 use common::*;
 use sm_cad::{CrewEdit, IncidentEdit, Judge};
-use sm_core::{Call, Event, GeoMethod, IncidentStatus, Placement, Priority, UnitStatus, db};
+use sm_core::{Call, Event, Extraction, GeoMethod, IncidentStatus, LocationMention, Placement, Priority, UnitStatus, db};
 use std::sync::{Arc, Mutex};
 
 const FIRE: &str = "Box alarm, house fire, 8630 Fenton Street. Engine 74, Truck 12, Medic 25, Battalion Chief 704.";
@@ -383,6 +383,36 @@ async fn the_judge_is_asked_only_when_unclear() {
         assert_eq!(j.0.lock().unwrap().len(), 1);
         assert_eq!(got == Some(id), joins, "{answer:?}");
     }
+}
+
+#[tokio::test]
+async fn a_hold_up_alarm_and_the_robbery_it_turned_into() {
+    let read = |kind: &str, category: &str, street: &str, place: Option<&str>| Extraction {
+        is_incident_related: true, is_new_dispatch: true, incident_type: Some(kind.into()), category: Some(category.into()), priority: Some(Priority::P2),
+        locations: vec![LocationMention { text: street.into(), street: Some(street.into()), place: place.map(Into::into), ..Default::default() }], ..Default::default()
+    };
+    let alarm = || read("Held up alarm", "alarm", "290", Some("Tommy Hill sugar store"));
+    let robbery = || read("Robbery", "violence", "Tommy Hill", None);
+    // (what came second, on which channel, how much later, whether the judge is asked)
+    for (second, tgid, later, asked) in [
+        (robbery(), POLICE, 50, true), (robbery(), POLICE, 11 * 60, false), (robbery(), DISPATCH, 50, false), (read("Robbery", "violence", "Tommy Lee", None), POLICE, 50, false),
+        (read("Crash", "crash", "Tommy Hill", None), POLICE, 50, false),
+    ] {
+        for (answer, joins) in [(Some(0), asked), (None, false), (Some(99), false)] {
+            let j = Arc::new(Fixed(Mutex::default(), answer));
+            let r = Radio::new(Some(j.clone()));
+            let id = r.say_read(0, POLICE, 0, "Hold up alarm at the Tommy Hill sugar store off of 290.", alarm()).await.unwrap();
+            let got = r.say_read(later, tgid, 0, "Audible holdup, Tommy Hill.", second.clone()).await;
+            assert_eq!((j.0.lock().unwrap().len(), got == Some(id)), (usize::from(asked), joins), "{second:?} {later} s later, {answer:?}");
+            assert_eq!(r.open().len(), if joins { 1 } else { 2 });
+        }
+    }
+    // A fire alarm is still no robbery, whatever the names.
+    let j = Arc::new(Fixed(Mutex::default(), Some(0)));
+    let r = Radio::new(Some(j.clone()));
+    r.say_read(0, POLICE, 0, "Fire alarm at the Tommy Hill sugar store.", read("Fire alarm", "alarm", "290", Some("Tommy Hill sugar store"))).await.unwrap();
+    r.say_read(50, POLICE, 0, "Audible holdup, Tommy Hill.", robbery()).await.unwrap();
+    assert!(j.0.lock().unwrap().is_empty() && r.open().len() == 2);
 }
 
 #[tokio::test]

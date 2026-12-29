@@ -39,6 +39,20 @@ impl Said {
         Self { frees_others: rules::frees_others(transcript), words: list.iter().cloned().collect(), list, numbers, channels: rules::channel_ranges(transcript).into_iter().map(|c| tokens(&transcript[c]).concat()).collect() }
     }
 
+    /// "Tommy Hill, figure 635 at 1353" ends with the dispatcher's own number and the time: nobody lives at 635.
+    fn is_reference(&self, n: &str) -> bool {
+        const NAMED: &[&str] = &["reference", "ref", "figure"];
+        let is_time = |w: &String| w.len() == 4 && w.parse::<u16>().is_ok_and(|t| t / 100 < 24 && t % 100 < 60);
+        let mut at = self.list.iter().enumerate().filter(|(_, w)| *w == n).map(|(i, _)| i).peekable();
+        n.len() <= 3 && at.peek().is_some() && at.all(|i| {
+            let before = &self.list[i.saturating_sub(2)..i];
+            let named = before.iter().any(|w| NAMED.contains(&w.as_str()));
+            let timed = self.list.get(i + 1).is_some_and(|w| w == "at") && self.list.get(i + 2).is_some_and(is_time);
+            // "Medic 56 at 1290 Main Street": there a street follows, after the time only more numbers or nothing.
+            timed && (named || self.list.get(i + 3).is_none_or(|w| w.bytes().all(|b| b.is_ascii_digit())))
+        })
+    }
+
     fn number(&self, n: &str) -> bool {
         let n = n.trim();
         !n.is_empty() && (self.numbers.contains(n) || self.words.contains(&n.to_lowercase()))
@@ -120,7 +134,7 @@ fn location(v: &Value, said: &Said) -> Option<LocationMention> {
         street = place.take();
     }
     let mut m = LocationMention {
-        house_number: text(v, "house_number").filter(|n| said.number(n)),
+        house_number: text(v, "house_number").filter(|n| said.number(n) && !said.is_reference(n)),
         cross_streets: v["cross_streets"].as_array().into_iter().flatten().filter_map(Value::as_str).flat_map(|s| s.split(" and ")).map(bare_street).filter(|s| said.name(s) && Some(*s) != street.as_deref()).take(2).map(str::to_string).collect(),
         city: text(v, "city").filter(|s| said.name(s)),
         unit: text(v, "unit").and_then(bare_unit).filter(|s| tokens(s).iter().all(|w| said.words.contains(w) || said.number(w))),
@@ -394,6 +408,19 @@ mod tests {
         assert!(e.locations.is_empty(), "{:?}", e.locations);
         let e = run("Ambulance 733 on 800 MHz, looking to talk to Suburban.", answer(json!([{ "house_number": "800", "street": "MHz" }]), json!([])));
         assert!(e.locations.is_empty(), "{:?}", e.locations);
+    }
+
+    #[test]
+    fn the_dispatchers_own_number_is_no_house() {
+        for (said, number, street, want) in [
+            ("That is clear. Audible holdup. Tommy Hill figure 635 at 1353.", "635", "Tommy Hill", None), ("This is the best on sample laurel drive 405 at 1344", "405", "sample laurel drive", None),
+            ("Fraud, Sample Court, reference number 655 at 1202. 1202 1202", "655", "Sample Court", None), ("Meet the citizen at 1200 Sample Creek Drive, reference number 913 at 1220.", "1200", "Sample Creek Drive", Some("1200")),
+            ("Suspicious person, 250 Sample Wood Drive reference 292 at 1332.", "250", "Sample Wood Drive", Some("250")), ("Fall, 405 at 1344 Elm Street", "1344", "Elm Street", Some("1344")),
+            ("Alarm at 635 Tommy Hill, reference 635 at 1353.", "635", "Tommy Hill", Some("635")), ("Robbery, 635 Tommy Hill at 2 stores", "635", "Tommy Hill", Some("635")),
+        ] {
+            let e = run(said, answer(json!([{ "house_number": number, "street": street }]), json!([])));
+            assert_eq!(e.locations.iter().find_map(|l| l.house_number.as_deref()), want, "{said} {:?}", e.locations);
+        }
     }
 
     #[test]

@@ -78,7 +78,7 @@ fn story(c: &Connection, o: &Open, now: i64) -> Result<String> {
 /// Worth asking whether these two are one. Nothing here decides it.
 fn could_be_one(a: &Open, b: &Open) -> bool {
     let (x, y) = (&a.incident, &b.incident);
-    if (x.opened_at - y.opened_at).abs() > OPENED_WITHIN || a.memory.not_same.contains(&y.id) || b.memory.not_same.contains(&x.id) || !matching::related(&x.category, &y.category) {
+    if (x.opened_at - y.opened_at).abs() > OPENED_WITHIN || a.memory.not_same.contains(&y.id) || b.memory.not_same.contains(&x.id) || !matching::akin((&x.incident_type, &x.category), (&y.incident_type, &y.category)) {
         return false;
     }
     let is_shared = |i: &Incident, name: &str| i.units.iter().any(|u| u.name == name);
@@ -86,7 +86,7 @@ fn could_be_one(a: &Open, b: &Open) -> bool {
         return true;
     }
     // One of them has no place yet: they are candidates when the same channel spoke of both.
-    let same_channel = || x.category == y.category && a.memory.channels.iter().any(|c| b.memory.channels.iter().any(|d| (c.0, c.1) == (d.0, d.1)));
+    let same_channel = || (x.category == y.category || a.memory.spot.same_name(&b.memory.spot)) && a.memory.channels.iter().any(|c| b.memory.channels.iter().any(|d| (c.0, c.1) == (d.0, d.1)));
     let (Some(p), Some(q)) = (&x.placement, &y.placement) else { return same_channel() };
     // Crews of their own on both make them two, and there are many of those on a busy channel.
     let is_guess = a.memory.spot.point.is_none() || b.memory.spot.point.is_none();
