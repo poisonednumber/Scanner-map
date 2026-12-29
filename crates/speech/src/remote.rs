@@ -83,6 +83,9 @@ pub(crate) struct Api {
     format: Format,
     /// Listen to all of it, voice or not. For trying the engine out.
     pub everything: bool,
+    /// Ask when each word was said. iCAD Transcribe does such calls one after another instead of together, which takes about
+    /// four times as long; without, the words are spread over their sentence.
+    word_times: bool,
 }
 
 fn endpoint(base: &str, path: &str) -> Result<reqwest::Url> {
@@ -95,7 +98,7 @@ fn endpoint(base: &str, path: &str) -> Result<reqwest::Url> {
 
 impl Api {
     pub fn whisper(url: &str, key: &str, language: &str) -> Result<Self> {
-        Ok(Self { url: endpoint(url, "/inference")?, key: key.into(), language: language.into(), format: Format::Whisper, everything: false })
+        Ok(Self { url: endpoint(url, "/inference")?, key: key.into(), language: language.into(), format: Format::Whisper, everything: false, word_times: true })
     }
 
     pub fn from_config(cfg: &config::Speech) -> Result<Self> {
@@ -111,7 +114,7 @@ impl Api {
         let versioned = base.ends_with("/transcriptions") || base.rsplit('/').next().is_some_and(|p| p.starts_with('v') && p[1..].parse::<u32>().is_ok());
         let url = endpoint(base, if versioned { "/audio/transcriptions" } else { "/v1/audio/transcriptions" })?;
         let model = if cfg.remote_model.trim().is_empty() { model } else { cfg.remote_model.trim() };
-        Ok(Self { url, key: cfg.api_key.trim().into(), language: cfg.language.clone(), format: Format::OpenAi { model: model.into() }, everything: false })
+        Ok(Self { url, key: cfg.api_key.trim().into(), language: cfg.language.clone(), format: Format::OpenAi { model: model.into() }, everything: false, word_times: cfg.provider != "icad" })
     }
 
     pub fn name(&self) -> String {
@@ -141,7 +144,10 @@ impl Api {
         if let Format::OpenAi { model } = &self.format {
             form = form.text("model", model.clone());
             if detailed {
-                form = form.text("timestamp_granularities[]", "word").text("timestamp_granularities[]", "segment");
+                form = form.text("timestamp_granularities[]", "segment");
+                if self.word_times {
+                    form = form.text("timestamp_granularities[]", "word");
+                }
             }
         }
         Ok(form)
@@ -357,6 +363,20 @@ mod tests {
             }
         });
         address
+    }
+
+    #[tokio::test]
+    async fn icad_isnt_asked_for_the_time_of_each_word() {
+        for (provider, wants_words) in [("icad", false), ("openai", true)] {
+            let seen = Arc::new(Mutex::new(vec![]));
+            let url = service(vec![(200, r#"{"text":"Engine 5","segments":[{"start":0,"end":1,"text":" Engine 5"}]}"#)], seen.clone()).await;
+            let api = Api::from_config(&config::Speech { provider: provider.into(), url, ..Default::default() }).unwrap();
+            let heard = api.ask_patiently(&reqwest::Client::new(), vec![0; 100], "", Duration::from_secs(5)).await.unwrap();
+            assert_eq!(heard.pieces[0].end_ms, 1000);
+            let asked = seen.lock().unwrap()[0].clone();
+            assert!(asked.contains("verbose_json") && asked.contains("\r\n\r\nsegment\r\n"));
+            assert_eq!(asked.contains("\r\n\r\nword\r\n"), wants_words, "{provider}");
+        }
     }
 
     #[tokio::test]
