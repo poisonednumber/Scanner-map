@@ -50,6 +50,7 @@ the page the program opens brings it along as `#setup=CODE`.
 - `GET /api/import/online?zip` -> `{name,systems:[{sid,name,kind,city}]}` from RadioReference's pages; `preview` and `apply` then take `{sid}`. `preview` also gives `notes:string[]`, what was repaired or left out
 - `POST /api/discord/group-by {by: area|service|area_service|system}` -> `{}` answers whether existing talkgroup channels move (`channelsToMove` in `/api/problems`)
 - `GET /api/discord/organize` -> `{changes:{id,name,rename?,from?,to?}[], reorder:string[], remove:string[]}` what tidying the talkgroup channels would change; `POST /api/discord/organize {ids}` does it for those channels; job `discord`
+- `GET /api/discord/channels` (A) -> `{used,limit,channels:{id,name,kind:"text"|"voice"|"group",group?,made?,lastPost?,forCalls,stale?:"gone"|"unchosen"|"double"|"unknown",inUse}[]}` everything on the server; `POST /api/discord/delete-channels {ids}` -> `{}` deletes these with their messages, except what is `inUse` and groups that still hold a channel; job `discord`
 - `POST /api/discord/remove-old {ids}` -> `{}` deletes channels made by the bot of version 1.x or 2.0 (`old` in `/api/discord/info`), never others; job `discord`
 - `GET /api/import/old` -> `{found:[{path,calls,lastCallAt}]}` copies of Scanner Map 1.x and 2.0 on this computer
 - `POST /api/import/old {folder}` -> `{}` starts bringing one over; progress comes as the job `import`. The old folder is only read
@@ -89,7 +90,7 @@ Settings structs: `Web.defaultTheme`, `Web.streams[]`, all of `Storage`, all of 
 - `POST /api/ai/pause {paused}` (A)
 - `POST /api/push {endpoint,keys:{p256dh,auth},name,maxPriority,rules,muted:number[]}` (V; `muted` are alert rule ids this device leaves out) -> `{id}`; `DELETE /api/push/{id}`; `POST /api/push/{id}/test`
 - `POST /api/test/storage` body `Storage` (A) -> `{ok,message}`; `GET /api/storage` (A) -> `{local:{bytes,files,freeBytes},remote:{bytes,files}|null,parked,perDay:[{at,bytes}],oldestAt,job:null|{done,total}}`; `POST /api/storage/move` starts moving existing audio to where the settings say (Progress job "storage")
-- `GET /api/discord/info` (A) -> `{ok,message?,problems?:[text],bot,guild,inviteUrl,channels:[{id,name,kind:"text"|"voice"}],roles:[{id,name}],voice:null|{channel,listening}}`
+- `GET /api/discord/info` (A) -> `{ok,message?,problems?:[text],bot,guild,inviteUrl,channels:[{id,name,kind:"text"|"voice"}],roles:[{id,name}],voice:null|{channel,listening},groups:[text]}`
 
 ## Uploads (API key, no cookie)
 `POST /api/call-upload` and `POST /api/trunk-recorder-call-upload`, Rdio Scanner compatible. Replies are plain text: `Call imported successfully.`,

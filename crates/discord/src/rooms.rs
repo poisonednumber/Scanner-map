@@ -43,6 +43,8 @@ pub struct Channel {
     pub topic: String,
     pub parent: Option<String>,
     pub position: i64,
+    /// The newest message when the channel was read; it isn't kept up to date.
+    pub last_message: Option<String>,
     /// (role or person, allowed, denied)
     pub rules: Vec<(String, u64, u64)>,
 }
@@ -86,7 +88,7 @@ fn list<T>(v: &Value, f: fn(&Value) -> Option<T>) -> Vec<T> {
 }
 fn channel(v: &Value) -> Option<Channel> {
     let rules = v["permission_overwrites"].as_array().into_iter().flatten().map(|o| (text(&o["id"]), bits(&o["allow"]), bits(&o["deny"]))).collect();
-    Some(Channel { id: v["id"].as_str()?.into(), kind: v["type"].as_i64()?, name: text(&v["name"]), topic: text(&v["topic"]), parent: v["parent_id"].as_str().map(Into::into), position: v["position"].as_i64().unwrap_or(0), rules })
+    Some(Channel { id: v["id"].as_str()?.into(), kind: v["type"].as_i64()?, name: text(&v["name"]), topic: text(&v["topic"]), parent: v["parent_id"].as_str().map(Into::into), position: v["position"].as_i64().unwrap_or(0), last_message: v["last_message_id"].as_str().map(Into::into), rules })
 }
 fn role(v: &Value) -> Option<Role> {
     Some(Role { id: v["id"].as_str()?.into(), name: text(&v["name"]), allows: bits(&v["permissions"]), mentionable: v["mentionable"] == true, managed: v["managed"] == true })

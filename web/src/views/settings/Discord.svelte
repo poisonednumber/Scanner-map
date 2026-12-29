@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import DiscordChannels from './DiscordChannels.svelte'
+  import DiscordClean from './DiscordClean.svelte'
   import DiscordFeeds from './DiscordFeeds.svelte'
   import Field from '../../components/Field.svelte'
   import Test from '../../components/Test.svelte'
@@ -65,8 +66,9 @@
     </Section>
     <Section title="Talkgroup channels" now={channels}>
       <Toggle label="A channel for every talkgroup" hint="Posts every call. Busy systems make a lot of messages." bind:checked={d.talkgroupChannels} />
-      {#if d.talkgroupChannels}<DiscordChannels />{/if}
+      {#if d.talkgroupChannels}<DiscordChannels groups={info?.guild ? (info.groups ?? null) : null} />{/if}
     </Section>
+    <Section title="Clean up channels" now="Find and delete the ones you no longer need"><DiscordClean /></Section>
     <Section title="How messages look" now={d.messageStyle === 'compact' ? 'Compact' : d.messageStyle === 'detailed' ? 'Detailed' : 'Each talker apart'}>
       <Field label="Audio of posted calls" hint={links && !site ? 'Links need the public address of your website, under Website. Until then the file is posted.' : links ? 'Anyone who has a link can play that clip, without an account. Nothing else opens with it.' : ''}><select class="input" bind:value={d.audio}><option value="link">A link to play it</option><option value="file">The audio file</option><option value="both">Both</option><option value="off">Neither</option></select></Field>
       <Toggle label="Add a small map picture" bind:checked={d.mapImages} />

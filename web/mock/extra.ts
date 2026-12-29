@@ -1,5 +1,5 @@
 // The mock's side of what version 3 added: replay, hot spots, bulk delete, sharing, sign-ins, storage, Discord and push.
-import type { ChannelPlan, CheckupFix, CheckupInfo, Moved, Call, SignIn, StorageInfo } from '../src/lib/types'
+import type { ChannelPlan, ServerChannel, ServerChannels, CheckupFix, CheckupInfo, Moved, Call, SignIn, StorageInfo } from '../src/lib/types'
 import * as w from './world'
 
 const DAY = 86_400_000
@@ -91,7 +91,7 @@ export const storage = (place: string): StorageInfo => ({
   perDay: Array.from({ length: 30 }, (_, i) => ({ at: Date.now() - (29 - i) * DAY, bytes: 1.1e9 + 5e8 * Math.sin(i / 2) + (i % 7 > 4 ? 4e8 : 0) })),
 })
 export const discord = (token: string) => (token ? {
-  ok: true, bot: 'Scanner Map', guild: 'MoCo Radio Club', inviteUrl: 'https://discord.com/oauth2/authorize?client_id=1&scope=bot', voice: { channel: 'Live radio', listening: 3 },
+  ok: true, bot: 'Scanner Map', guild: 'MoCo Radio Club', inviteUrl: 'https://discord.com/oauth2/authorize?client_id=1&scope=bot', groups: ['Rules', 'Montgomery Police', 'Montgomery Fire', 'Montgomery Fire 2', 'Scanner Map', 'Quiet channels'], voice: { channel: 'Live radio', listening: 3 },
   channels: [{ id: '101', name: 'general', kind: 'text' }, { id: '102', name: 'fire-calls', kind: 'text' }, { id: '103', name: 'police-calls', kind: 'text' }, { id: '201', name: 'Live radio', kind: 'voice' }], roles: [{ id: '301', name: 'Members' }, { id: '302', name: 'Fire buffs' }, { id: '303', name: 'Moderators' }],
 } : { ok: false, bot: null, guild: null, inviteUrl: null, channels: [], roles: [], voice: null, message: 'Add the bot token first.' })
 
@@ -149,3 +149,10 @@ export const channelPlan: ChannelPlan = {
     { id: '3', name: 'tac-12', rename: '🚒-tac-12', from: null, to: 'Quiet channels' }, { id: '4', name: 'ems-hospital', rename: '🚑-ems-hospital', from: 'Montgomery EMS', to: null },
   ], reorder: ['Montgomery Fire'], remove: ['Fire', 'Police'],
 }
+/** What "Clean up channels" lists. */
+const ch = (id: string, name: string, group: string | null, days: number | null, more: Partial<ServerChannel> = {}): ServerChannel => ({ id, name, kind: 'text', group, made: Date.now() - 200 * 86_400_000, lastPost: days === null ? null : Date.now() - days * 86_400_000, forCalls: true, stale: null, inUse: false, ...more })
+export const serverChannels: ServerChannels = { used: 497, limit: 500, channels: [
+  ch('g1', 'Montgomery', null, null, { kind: 'group', forCalls: false }), ch('g2', 'Old talkgroups', null, null, { kind: 'group', forCalls: false }), ch('g3', 'Scanner Map', null, null, { kind: 'group', forCalls: false }),
+  ch('c1', 'fd-7a-disp', 'g1', 0.01), ch('c2', 'fd-7a-ops-2', 'g1', 45), ch('c3', 'pd-3d-disp', 'g1', null), ch('c4', 'pd-3d-disp', 'g2', 90, { stale: 'double' }), ch('c5', 'fire-old-name', 'g2', 120, { stale: 'unknown' }),
+  ch('c6', 'summary', 'g3', 0.02, { forCalls: false, inUse: true }), ch('c7', 'crew-chat', null, 60, { forCalls: false }),
+] }

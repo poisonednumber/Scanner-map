@@ -64,9 +64,13 @@ pub(crate) fn is_picked(d: &config::Discord, tg: &Talkgroup, system: i64, tgid: 
     let service = o.services.is_empty() || o.services.iter().any(|s| s == tg.service.as_str());
     by_kind && area && service || o.talkgroups.contains(&format!("{system}:{tgid}"))
 }
+/// When something with this id was made, or a message with it written.
+pub(crate) fn made_at(id: &str) -> Option<i64> {
+    id.parse::<i64>().ok().map(|id| (id >> 22) + DISCORD_EPOCH_MS)
+}
 /// No calls for as long as was chosen, counted from when the channel was made if there never was one.
 pub(crate) fn is_quiet(d: &config::Discord, last_call: Option<i64>, channel: &str, now: i64) -> bool {
-    let made = channel.parse::<i64>().map_or(now, |id| (id >> 22) + DISCORD_EPOCH_MS);
+    let made = made_at(channel).unwrap_or(now);
     d.organize.quiet_days > 0 && now - last_call.unwrap_or(0).max(made) > i64::from(d.organize.quiet_days) * DAY_MS
 }
 

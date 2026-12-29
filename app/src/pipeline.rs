@@ -590,6 +590,15 @@ impl Hub for Pipeline {
         self.bus.finished("discord", r.as_ref().map_or_else(|_| "Deleting stopped".into(), |n| format!("{n} old channels deleted")), r.as_ref().err().map(|e| format!("{e:#}")));
         r
     }
+    async fn discord_channels(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(self.discord.channels_overview().await?)?)
+    }
+    async fn delete_discord_channels(&self, ids: Vec<String>) -> Result<(usize, usize)> {
+        let r = self.discord.delete_channels(&ids, |n, of| self.bus.progress("discord", format!("Deleting channels: {n} of {of}"), Some(n as f32 / of.max(1) as f32))).await;
+        let said = |(n, stayed): &(usize, usize)| if *stayed > 0 { format!("{n} channels deleted; Discord kept {stayed}") } else { format!("{n} channels deleted") };
+        self.bus.finished("discord", r.as_ref().map_or_else(|_| "Deleting stopped".into(), said), r.as_ref().err().map(|e| format!("{e:#}")));
+        r
+    }
     async fn import_v2(&self, folder: &std::path::Path) -> Result<String> {
         let (cfg, db, folder) = (self.cfg.clone(), self.db.clone(), folder.to_path_buf());
         let bus = self.bus.clone();
