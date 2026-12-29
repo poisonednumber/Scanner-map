@@ -119,9 +119,12 @@ impl Discord {
         Ok(old.len())
     }
     pub(crate) async fn delete_channel(&self, d: &config::Discord, id: &str) -> Result<()> {
+        Ok(self.delete_now(d, id).await?)
+    }
+    pub(crate) async fn delete_now(&self, d: &config::Discord, id: &str) -> Result<(), Fail> {
         match self.quick(d, Method::DELETE, format!("/channels/{id}"), &Value::Null, Duration::from_secs(60)).await {
             Ok(_) | Err(Fail::Gone) => Ok(()),
-            Err(e) => Err(e.into()),
+            Err(e) => Err(e),
         }
     }
 
@@ -135,7 +138,7 @@ impl Discord {
     /// For the settings page: what can be chosen, and what's wrong.
     pub async fn info(&self) -> Result<Value> {
         let mut d = self.0.cfg.get().notify.discord.clone();
-        let mut v = json!({ "ok": false, "bot": null, "guild": null, "inviteUrl": null, "channels": [], "roles": [], "voice": null, "problems": [], "old": [] });
+        let mut v = json!({ "ok": false, "bot": null, "guild": null, "inviteUrl": null, "channels": [], "roles": [], "voice": null, "problems": [], "old": [], "groups": [] });
         if d.bot_token.is_empty() {
             v["message"] = "Enter the bot token first.".into();
             v["problems"] = json!(["Enter the bot token first."]);
@@ -161,6 +164,9 @@ impl Discord {
                         v["guild"] = s.rooms.names().1.into();
                         let mut channels = s.rooms.channels();
                         v["old"] = all_made_before(&channels).iter().map(|c| json!({ "id": c.id, "name": c.name })).collect();
+                        let mut groups: Vec<_> = channels.iter().filter(|c| c.kind == CATEGORY).collect();
+                        groups.sort_by_key(|c| (c.position, c.id.parse::<u64>().unwrap_or(0)));
+                        v["groups"] = groups.iter().map(|c| c.name.as_str()).collect();
                         channels.retain(|c| Self::takes_messages(c.kind) || c.kind == crate::rooms::VOICE);
                         channels.sort_by_key(|c| c.name.to_lowercase());
                         v["channels"] = channels.iter().map(|c| json!({ "id": c.id, "name": c.name, "kind": if c.kind == crate::rooms::VOICE { "voice" } else { "text" } })).collect();

@@ -201,6 +201,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if ((a = p.match(/^\/alert-rules\/(\d+)$/))) { rules = m === 'DELETE' ? rules.filter((r) => r.id !== +a![1]!) : rules.map((r) => (r.id === +a![1]! ? { ...b, id: r.id } : r)); return reply({}) }
   if (p === '/users') { if (m === 'POST') users = [...users, { id: users.length + 1, username: b.username, role: b.role, createdAt: Date.now(), lastLoginAt: null }]; return reply({ users }) }
   if ((a = p.match(/^\/users\/(\d+)$/))) { users = m === 'DELETE' ? users.filter((u) => u.id !== +a![1]!) : users.map((u) => (u.id === +a![1]! ? { ...u, ...b } : u)); return reply({}) }
+  if (p === '/discord/channels') return reply(x3.serverChannels)
   if (p === '/discord/organize') return reply(m === 'GET' ? x3.channelPlan : {})
   if (p === '/discord/group-by') { cfg.notify.discord.talkgroupGroups = b.by; channelsToMove = null; return reply({}) }
   if (p === '/problems') return reply({ channelsToMove, problems: [{ key: 'signal-1', level: 'warn', text: 'Montgomery County has a poor signal: 64% clear in the last hour. Words may be missing.', fix: 'Check the antenna and its cable, move it higher or near a window, or adjust the recorder\'s gain.', link: '/settings/sources', since: Date.now() - 600_000 }, { key: 'map-locationiq', level: 'warn', text: 'LocationIQ doesn\'t accept the key.', fix: 'Enter a working key, or remove it. Addresses are still found with the street data here.', link: '/settings/places', since: Date.now() - 600_000 }] })
