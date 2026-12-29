@@ -5,7 +5,7 @@
 use rusqlite::params;
 use sm_ai::{ExtractRequest, rules};
 use sm_cad::{Cad, Judge};
-use sm_core::{Bus, Call, ConfigStore, Event, GeoMethod, Incident, Placement, SourceKind, Unit, db::{self, Db}};
+use sm_core::{Extraction, Bus, Call, ConfigStore, Event, GeoMethod, Incident, Placement, SourceKind, Unit, db::{self, Db}};
 use std::cell::Cell;
 use std::sync::Arc;
 use tokio::sync::broadcast::Receiver;
@@ -93,9 +93,18 @@ impl Radio {
     pub async fn say_behind(&self, s: i64, tgid: i64, radio: i64, text: &str) -> Option<i64> {
         self.heard(self.t0 + s * 1000, None, tgid, radio, text, |_| {}).await
     }
+    /// As an AI read it.
+    pub async fn say_read(&self, s: i64, tgid: i64, radio: i64, text: &str, ex: Extraction) -> Option<i64> {
+        let at = self.t0 + s * 1000;
+        self.taken(at, Some(at + 5000), tgid, radio, text, ex, |_| {}).await
+    }
     async fn heard(&self, at: i64, now: Option<i64>, tgid: i64, radio: i64, text: &str, edit: impl FnOnce(&mut Call)) -> Option<i64> {
         let tg = self.db.read(|c| db::talkgroup(c, self.system.get(), tgid)).unwrap().unwrap();
         let ex = rules::extract(&ExtractRequest { transcript: text.into(), service: tg.service, role: tg.role, ..Default::default() });
+        self.taken(at, now, tgid, radio, text, ex, edit).await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn taken(&self, at: i64, now: Option<i64>, tgid: i64, radio: i64, text: &str, ex: Extraction, edit: impl FnOnce(&mut Call)) -> Option<i64> {
         let spot = ex.locations.iter().find_map(|l| PLACES.iter().find(|p| l.text.to_lowercase().contains(&p.0.to_lowercase())));
         let placement = spot.map(|p| Placement { lat: p.1, lon: p.2, label: p.0.into(), confidence: 0.9, radius_m: 20.0, method: GeoMethod::AddressPoint, ..Default::default() });
         let id = self.db.write(|tx| {

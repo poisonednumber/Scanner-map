@@ -137,6 +137,16 @@ fn family(category: &str) -> &'static [&'static str] {
         _ => &["fire", "crash", "hurt", "people"],
     }
 }
+/// A hold-up alarm is as much a robbery as an alarm, a burglar alarm as much a burglary.
+fn is_police_alarm(kind: &str, category: &str) -> bool {
+    let kind = kind.to_lowercase().replace(['-', ' '], "");
+    category == "alarm" && ["holdup", "heldup", "panic", "duress", "burglar", "intrusion", "robbery"].iter().any(|w| kind.contains(w))
+}
+/// Like `related`, for (type, category).
+pub fn akin(a: (&str, &str), b: (&str, &str)) -> bool {
+    let people = |x: (&str, &str)| is_police_alarm(x.0, x.1) || family(x.1).contains(&"people");
+    related(a.1, b.1) || (is_police_alarm(a.0, a.1) || is_police_alarm(b.0, b.1)) && people(a) && people(b)
+}
 /// Kinds that can be two sides of one event: a crash and an injury, a fight and a stabbing.
 pub fn related(a: &str, b: &str) -> bool {
     a == b || family(a).iter().any(|f| family(b).contains(f))
@@ -161,25 +171,28 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
         let here = f.spot.compare(&o.memory.spot);
         let shared = f.units.iter().any(|u| o.has(u.unit));
         let same_kind = i.category == kind;
+        let akin = akin((&i.incident_type, &i.category), (ex.incident_type.as_deref().unwrap_or_default(), kind));
         match here {
             Match::Same if same_kind && (shared || quiet < GONE_COLD || f.at - o.memory.sent_at < 2 * REREAD) => return Ok(Verdict::One(i.id)),
-            Match::Same if related(&i.category, kind) && (shared || f.at - i.opened_at < TURNED_INTO) => return Ok(Verdict::One(i.id)),
-            Match::Different if related(&i.category, kind) && f.at - i.opened_at < SAME_NUMBER && f.spot.misheard(&o.memory.spot) => return Ok(Verdict::One(i.id)),
+            Match::Same if akin && (shared || f.at - i.opened_at < TURNED_INTO) => return Ok(Verdict::One(i.id)),
+            Match::Different if akin && f.at - i.opened_at < SAME_NUMBER && f.spot.misheard(&o.memory.spot) => return Ok(Verdict::One(i.id)),
             // Both counties send the same truck to 1290 Main Street: one fire, however many towns have a Main Street.
             Match::Different if same_kind && f.at - i.opened_at < SAME_NUMBER && f.spot.same_words(&o.memory.spot) && (shared || same_crew(c, f, i)?) => return Ok(Verdict::One(i.id)),
             // The same crews to the same building: the flat was misheard once.
             Match::Different if same_kind && shared && f.at - i.opened_at < REREAD && f.spot.same_building(&o.memory.spot) => return Ok(Verdict::One(i.id)),
             // Crews repeating on their own channel what they were just sent to; the map couldn't tell where it is.
-            Match::Different | Match::Near | Match::Unknown if shared && f.role != TalkgroupRole::Dispatch && f.pinned.is_none() && related(&i.category, kind) && f.at - i.opened_at < SAME_NUMBER => return Ok(Verdict::One(i.id)),
+            Match::Different | Match::Near | Match::Unknown if shared && f.role != TalkgroupRole::Dispatch && f.pinned.is_none() && akin && f.at - i.opened_at < SAME_NUMBER => return Ok(Verdict::One(i.id)),
             Match::Same if shared => return Ok(Verdict::One(i.id)),
             Match::Same => maybe.push(i.id),
             Match::Near if same_kind && shared => return Ok(Verdict::One(i.id)),
             // Two houses don't catch fire side by side: the next alarm names the neighbour's.
             Match::Near if same_kind && kind == "fire" && quiet < REREAD && f.spot.next_door(&o.memory.spot) => return Ok(Verdict::One(i.id)),
-            Match::Near if related(&i.category, kind) && quiet < REREAD => maybe.push(i.id),
+            Match::Near if akin && quiet < REREAD => maybe.push(i.id),
             // Read again without the address, or with one that wasn't understood.
             Match::Unknown if same_kind && shared && quiet < REREAD => return Ok(Verdict::One(i.id)),
             Match::Unknown if same_kind && quiet < REREAD && f.spot.is_empty() && o.memory.sent_on == (f.system, f.tgid) => maybe.push(i.id),
+            // A shop by its name, then the same name as if it were a street.
+            Match::Unknown if akin && f.at - i.opened_at < SAME_NUMBER && o.memory.sent_on == (f.system, f.tgid) && f.spot.same_name(&o.memory.spot) => maybe.push(i.id),
             _ => {}
         }
     }
