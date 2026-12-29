@@ -111,3 +111,5 @@ th, td { padding: calc(2px + 6px * var(--dy)) 10px calc(2px + 6px * var(--dy)) 0
 .maplibregl-ctrl-attrib, .maplibregl-ctrl-scale { background: color-mix(in srgb, var(--panel) 85%, transparent) !important; color: var(--ink-2) !important; border-color: var(--line-strong) !important; }
 .maplibregl-ctrl-attrib a { color: var(--ink-2) !important; }
 [data-scheme='dark'] .maplibregl-ctrl-attrib-button { filter: invert(1); }
+/* Taller for a finger, it would draw its picture twice. */
+.maplibregl-ctrl-attrib-button { background-repeat: no-repeat !important; background-position: center !important; }

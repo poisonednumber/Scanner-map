@@ -47,6 +47,32 @@ fn block(c: &Captures, number: usize, before: &str) -> String {
     if NUMBER.is_match(&before[..start]) { String::new() } else { c.get(number).map_or_else(String::new, |m| m.as_str().into()) }
 }
 
+/// "Inner loop 495, Hartford Road, Tillery Pike", "Northbound Interstate 270, B2, Route 28, Tillery Rd": a crash on a freeway is read out with
+/// the two exits it is between, and those small words are the first to get lost. By itself a number is no freeway; which way round or which way along makes it one.
+static FREEWAY: LazyLock<Regex> = LazyLock::new(|| {
+    let kind = "(?:Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Highway|Hwy|Pike|Parkway|Pkwy|Street|St|Way|Turnpike)";
+    let numbered = r"(?:(?:Interstate|Route|I|US)[ -]\d{1,3})";
+    let street = format!(r"(?:{numbered}|(?:St\. )?(?:[A-Z][A-Za-z']+ ){{1,3}}{kind}\b)");
+    let loose = format!(r"(?:{street}|\d{{2,3}}|(?:[A-Z][A-Za-z']+ ?){{1,3}}\b)");
+    let round = r"(?:\b(?:[Ii]nner|[Oo]uter|[Pp]ower|[Cc]ooperative)[ -]?[Ll]oop|\b(?:[Ii]nter|[Ii]nner|[Oo]uter)(?:loop|loof|lo|no|lip)|\b(?:[Nn]orth|[Ss]outh|[Ee]ast|[Ww]est)bound)[,.]? (?:of )?(?:the )?";
+    re(&format!(r"({round})?(\b(?:Interstate|I)[ -])?\b(\d{{2,3}})[,.]? (?:(?:and )?(?:between|B2|B-2),? ({loose})(?:,? and,? |, )({loose})|({street})(?:,? and,? |, )({street}))"))
+});
+fn freeway(c: &Captures, said: &str) -> String {
+    let part = |i: usize| c.get(i).map_or("", |m| m.as_str().trim());
+    let (a, b) = if c.get(4).is_some() { (part(4), part(5)) } else { (part(6), part(7)) };
+    // "13000, I-11, Hartford Rd" is a house number that was corrected.
+    let is_address = part(1).is_empty() && said[..c.get(0).map_or(0, |m| m.start())].trim_end_matches([' ', ',']).ends_with(|x: char| x.is_ascii_digit());
+    if is_address || part(1).is_empty() && part(2).is_empty() || a == b || [a, b].iter().any(|s| s.starts_with("Cross ") || UNIT.is_match(s)) {
+        return c[0].into();
+    }
+    let road = |s: &str| if s.bytes().all(|b| b.is_ascii_digit()) { format!("Route {s}") } else { s.to_string() };
+    let class = if part(2).is_empty() { "Route " } else { "Interstate " };
+    // "Northbound" stays out: beside a number it would be taken for the whole name.
+    format!("{}{class}{} between {} and {}", if part(1).to_lowercase().contains("bound") { "" } else { "loop, " }, &c[3], road(a), road(b))
+}
+/// Crews are read out right after the place.
+static UNIT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:Ambulance|Engine|Paramedic|Medic|Truck|Rescue|Tower|Squad|Ladder|Battalion|Chief|Box|Respon\w+|Personal|Local)\b"));
+
 pub fn mend(said: &str) -> Cow<'_, str> {
     static CUT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,3}), [Oo0](\d), ([A-Z][a-z])"));
     static THOUSANDS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,2})000, (\d{3}), ([A-Za-z])"));
@@ -65,7 +91,7 @@ pub fn mend(said: &str) -> Cow<'_, str> {
     static HALF: LazyLock<Regex> = LazyLock::new(|| {
         let kind = "(?:Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Place|Pl|Terrace|Way|Circle|Street|St|Highway|Hwy|Pike|Parkway|Pkwy|Turn)";
         let name = r"(?:[A-Z][A-Za-z']+ ){1,3}";
-        let heard = r"(?:(?:Cross(?:y|er|ley|hut|hick|ring|roop|street|fit|Fit|t Street|t St\.?| Chute| Trip)|Crawford)|(?:Ross|Croft|Off|Prof|Proff|Crawl|Grass|Mme|Room Cross) (?:Street|St\b\.?))";
+        let heard = r"(?:(?:Cross(?:y|er|ley|hut|hick|ring|roop|street|fit|Fit|t Street|t St\.?| Chute| Trip)|Crawford)|(?:Ross|Croft|Off|Prof|Proff|Crawl|Grass|Mme|Room Cross|South Cross|Frost|Crop|Corp|Crock|Rock|Crash|Crest|Christ|Crabbe|Crosby|Corral|Carrush|Crocourt|Grush|Cuff|Call|Carr) (?:Street|St\b\.?))";
         re(&format!(r"(\b\d{{2,5}},? (?:{name}|\d{{1,3}}(?:st|nd|rd|th) ){kind}\b\.?(?:,? (?:[Nn]umber|[Uu]nit|[Nn]o\.?|[Aa]partment),? [A-Z]?\d+(?: [A-Z]\b)?)?),? {heard},? ((?:{name}|\d{{1,3}}(?:st|nd|rd|th) ){kind}\b)"))
     });
     static CROSS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bcross (?:street|st|3)\b"));
@@ -87,6 +113,7 @@ pub fn mend(said: &str) -> Cow<'_, str> {
     apply(&BOX, &|c, _| format!("Box Area {}", &c[1]));
     apply(&ANN, &|c, _| format!("{} and {}", &c[1], &c[2]));
     apply(&CORNER, &|c, _| if c[2] == c[3] || c[3].starts_with("Cross ") { c[0].to_string() } else { format!("{}{} and {}{}", &c[1], &c[2], &c[3], &c[4]) });
+    apply(&FREEWAY, &|c, said| freeway(c, said));
     apply(&MEDIC, &|c, _| medic(c));
     apply(&ROSS, &|c, _| format!("{} Cross Street, {}", &c[1], &c[2]));
     apply(&HALF, &|c, _| format!("{}, Cross Street, {}", &c[1], &c[2]));
@@ -131,6 +158,9 @@ mod tests {
             ("319 Hartford Road, Number 3, Crosser Tillery Lane, BLS", "319 Hartford Road, Number 3, Cross Street, Tillery Lane, BLS"),
             ("4200, 63rd Avenue, Crossy Tillery Street, BLS", "4200, 63rd Avenue, Cross Street, Tillery Street, BLS"),
             ("4200 Hartford Road, Croft St, Tillery Drive", "4200 Hartford Road, Cross Street, Tillery Drive"),
+            ("4200 Hartford Road, Number 3, Frost Street, Tillery Drive", "4200 Hartford Road, Number 3, Cross Street, Tillery Drive"),
+            ("4200 Hartford Road, Call Street Tillery Court, BLS", "4200 Hartford Road, Cross Street, Tillery Court, BLS"),
+            ("Hartford Road and Frost Street, Tillery Drive", "Hartford Road and Frost Street, Tillery Drive"),
             ("4200 Hartford Road, Crosswood Drive", "4200 Hartford Road, Crosswood Drive"),
             ("4200 Crawford Drive, sick person", "4200 Crawford Drive, sick person"),
             ("Engine 74, Ross Street, Tillery Drive", "Engine 74, Ross Street, Tillery Drive"),

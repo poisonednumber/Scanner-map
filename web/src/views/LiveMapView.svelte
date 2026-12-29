@@ -9,6 +9,8 @@
   import ServiceMark from '../components/ServiceMark.svelte'
   import Sheet from '../components/Sheet.svelte'
   import State from '../components/State.svelte'
+  import WallBar from '../components/WallBar.svelte'
+  import WallButtons from '../components/WallButtons.svelte'
   import { api, message, post, query } from '../lib/api'
   import { headline, words } from '../lib/call'
   import { AREA, cut, direct, shotOf, type Shot } from '../lib/director'
@@ -332,6 +334,23 @@
   function setFollow(on: boolean) { follow = on; if (on) { if (at !== null || span) golive(); close(); player.setLive(true); overlays.director = false } }
   $effect(() => { const c = player.current; if (follow && c && c.id !== followed) { followed = c.id; if (c.placement) map?.fly(c.placement.lat, c.placement.lon, 14.5) } })
 
+  /** Room the wall screen's buttons take at the top right, so the clock stays clear of them. */
+  const WALL_BUTTONS = 412
+  // Clock and call rates float over the map only while they fit on one line. Else they get a line of their own above it.
+  const ONE_LINE = 60
+  let mapWidth = $state(0), statsHeight = $state(0), tight = $state(0)
+  $effect(() => { void big.prefs; void big.on; untrack(() => (tight = 0)) })
+  $effect(() => { if (big.prefs.clock !== 'large' && statsHeight > ONE_LINE) untrack(() => (tight = Math.max(tight, mapWidth))) })
+  const stats = $derived(big.prefs.clock !== 'off' || big.prefs.rate || big.prefs.signal)
+  const statsAbove = $derived(tight > 0 && mapWidth <= tight)
+  // On a phone the credits would run under the card. They are read out in full first, then fold into their button.
+  const CREDITS_MS = 6000
+  $effect(() => {
+    if (!wall || !phone || !drawn) return
+    const t = setTimeout(() => el?.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'), CREDITS_MS)
+    return () => clearTimeout(t)
+  })
+
   // The wall screen's own camera. Touching the map stops it for a while; nobody has to be there to start it again.
   const IDLE_MS = 60_000
   let shot = $state.raw<Shot | null>(null), since = 0, touchedAt = 0, paused = $state(false)
@@ -486,18 +505,18 @@
 <div class={['view', { phone, wall }]} style:--wall-card="{wallCard}px">
   <h1 class="sr">Live map</h1>
   <div class="main">
-    {#if overlays.on.ticker && at === null && !span}<Ticker calls={feed} open={(c) => { if (wall && c.placement) { paused = false; show(shotOf.call(c)) } else if (!wall) openCall(c) }} />{/if}
-    <section class="mapbox" aria-label="Map">
+    {#if overlays.on.ticker && !(wall && phone) && at === null && !span}<Ticker calls={feed} open={(c) => { if (wall && c.placement) { paused = false; show(shotOf.call(c)) } else if (!wall) openCall(c) }} />{/if}
+    {#if wall && phone}<WallBar />{:else if wall && !low && stats && statsAbove}<div class="wallstrip">{#if big.prefs.clock !== 'off'}<Clock />{/if}<Pace calls={big.prefs.rate} signal={big.prefs.signal} over={big.prefs.over} apart={big.prefs.apart} /></div>{/if}
+    <section class="mapbox" aria-label="Map" bind:clientWidth={mapWidth}>
       {#if noMap}<div class="page"><p class="notice warn">{noMap}</p></div>{:else}<div class="map" bind:this={el}></div>{/if}
       {#if !noMap && !drawn}<div class="wait" role="status"><span class="grid"></span><span class="say">Drawing the map…</span></div>{/if}
 
       {#if flashing}<div class="flash"></div>{/if}
-      {#if wall && !phone && !low}<div class="wallclock" style:--from="{railOn && openNow.length ? RAIL : 0}px" style:--to="{big.prefs.card ? wallCard + 10 : 0}px">{#if big.prefs.clock !== 'off'}<Clock plate={big.prefs.clock} />{/if}<Pace plate={big.prefs.clock === 'large' ? 'large' : 'small'} calls={big.prefs.rate} signal={big.prefs.signal} over={big.prefs.over} apart={big.prefs.apart} /></div>{/if}
+      {#if wall && !low && stats && !statsAbove}<div class="wallclock" bind:clientHeight={statsHeight} style:--from="{railOn && openNow.length ? RAIL : 0}px" style:--to="{Math.max(big.prefs.card ? wallCard + 10 : 0, WALL_BUTTONS)}px">{#if big.prefs.clock !== 'off'}<Clock plate={big.prefs.clock} />{/if}<Pace plate={big.prefs.clock === 'large' ? 'large' : 'small'} calls={big.prefs.rate} signal={big.prefs.signal} over={big.prefs.over} apart={big.prefs.apart} /></div>{/if}
       <div class={['tools', { fades: wall }]}>
         {#if wall}
           {#if paused}<button class="btn" onclick={resume}><Icon name="follow" size={18} />Start the camera again</button>{/if}
-          <button class="btn" aria-expanded={big.tuning} onclick={() => (big.tuning = !big.tuning)}><Icon name="settings" size={18} />Settings</button>
-          <button class="btn" onclick={() => big.leave()}>Leave wall screen</button>
+          {#if !phone}<WallButtons />{/if}
         {:else}
           <label><span class="sr">Show calls from</span><select class="input" value={span ? 'custom' : String(hours)} onchange={(e) => { pickTime(e.currentTarget.value); e.currentTarget.value = span ? 'custom' : String(hours) }}>{#each hoursList as [h, n] (h)}<option value={String(h)}>{n}</option>{/each}<option value="custom">{span ? 'Chosen time' : 'Choose a time…'}</option></select></label>
           <button class="btn icon" aria-expanded={panel} aria-label="Overlays and filters{filtered ? `, ${filtered} on` : ''}" title="Overlays and filters (O)" onclick={() => (panel = !panel)}><Icon name="layers" />{#if filtered}<span class="badge num">{filtered}</span>{/if}</button>
@@ -531,6 +550,7 @@
 <style>
   .view { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 460px); } .view.phone, .view.wall { grid-template-columns: minmax(0, 1fr); }
   .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  /* A phone has no room for the scale beside the map's credits. */ .view.phone.wall :global(.maplibregl-ctrl-scale) { display: none; }
   .mapbox { position: relative; flex: 1; min-width: 0; min-height: 0; background: var(--m-land); overflow: hidden; }
   .map { position: absolute; inset: 0; }
   .wait { position: absolute; inset: 0; z-index: 1; display: grid; place-content: center; pointer-events: none; background: var(--m-land); } .say { position: relative; padding: 8px 14px; background: var(--panel); border: 1px solid var(--line-strong); }
@@ -540,9 +560,12 @@
   .pad { padding: 14px; } .when { padding: 10px 14px 0; }
   .tabs { padding: 0 10px 8px; gap: 6px; } .tabs button { flex: 1; min-height: 44px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--ink-2); font-weight: 600; touch-action: none; } .tabs [aria-pressed='true'] { color: var(--ink); border-color: var(--ink); } .tabs .hear { flex: 0 0 48px; display: grid; place-content: center; }
   .wallclock { position: absolute; z-index: 2; top: 10px; left: var(--from); right: var(--to); display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center; gap: 8px; pointer-events: none; }
+  /* Above the map they cover nothing. */
+  .wallstrip { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px 16px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line-strong); }
+  .wallstrip :global(strong) { font-size: 1.125rem; } .wallstrip :global(.name), .wallstrip :global(.what) { font-size: 0.8125rem; } .wallstrip :global(svg) { height: 0.75rem; } .wallstrip :global(time) { font-size: 1.375rem; }
   .fades { transition: opacity 0.4s; } :global([data-idle]) .fades:not(:focus-within) { opacity: 0; }
   .flash { position: absolute; inset: 0; z-index: 7; pointer-events: none; border: 14px solid var(--p1); animation: flash 0.7s ease-in-out infinite alternate; } @keyframes flash { from { opacity: 1; } to { opacity: 0.15; } } @media (prefers-reduced-motion: reduce) { .flash { animation: none; } }
-  .tools label { display: grid; } .tools select { height: 100%; } .tools { position: absolute; z-index: 6; top: calc(10px + var(--clear)); right: calc(10px + var(--right) * 0); display: flex; gap: 6px; } .tools .btn:not([aria-pressed='true']), .tools select { background: var(--panel); } .tools select { width: auto; max-width: 160px; } .tools .btn { position: relative; }
+  .tools label { display: grid; } .tools select { height: 100%; } .tools { position: absolute; z-index: 6; top: calc(10px + var(--clear)); right: calc(10px + var(--right) * 0); display: flex; gap: 6px; } .tools :global(.btn:not([aria-pressed='true'])), .tools select { background: var(--panel); } .tools select { width: auto; max-width: 160px; } .tools .btn { position: relative; }
   .badge { position: absolute; top: -5px; right: -5px; min-width: 18px; padding: 0 4px; background: var(--ink); color: var(--ground); font-size: 0.75rem; line-height: 18px; border-radius: 9px; }
   .ask, .corner { position: absolute; background: var(--panel); border: var(--bw) solid var(--line-strong); box-shadow: var(--shadow); } .ask { z-index: 7; top: calc(60px + var(--clear)); right: 10px; width: min(300px, calc(100% - 20px)); padding: 14px; } .ask label { display: grid; gap: 4px; }
   .corner { z-index: 2; left: 10px; max-width: min(300px, calc(100% - 20px)); }

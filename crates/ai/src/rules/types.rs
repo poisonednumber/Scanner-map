@@ -4,6 +4,9 @@ use regex::Regex;
 use sm_core::{Priority, Service};
 use std::sync::LazyLock;
 
+/// Somebody who can't get out by themself.
+pub const TRAPPED: &str = "Rescue, person trapped";
+
 pub struct Kind {
     pub name: &'static str,
     pub category: &'static str,
@@ -26,7 +29,7 @@ const TABLE: &[Row] = &[
     (r"shots? (?:fired|heard)|sounds? of (?:gun ?)?shots|sound of gunfire|gunfire|shotspotter", "Shots fired", "weapon", P1, Police),
     (r"stabbing|stab wound|been stabbed", "Stabbing", "weapon", P1, Police),
     (r"drowning|water rescue|person in the water|swift ?water|(?:kayak|canoe|boat)(?:er|ers|s)? (?:is |has )?(?:overturned|capsized|in distress|flipped)|(?:overturned|capsized) (?:kayak|canoe|boat)", "Water rescue", "rescue", P1, Fire),
-    (r"(?:person|persons|people|someone|occupants?) (?:are |is )?(?:trapped|pinned)|entrapment|\bpinned\b", "Rescue, person trapped", "rescue", P1, Fire),
+    (r"(?:person|persons|people|someone|occupants?) (?:are |is )?(?:trapped|pinned)|entrapment|\bpinned\b", TRAPPED, "rescue", P1, Fire),
     (r"(?:working|box alarm for|report of a)? ?(?:structure|house|building|apartment|townhouse|dwelling|basement|kitchen|commercial|residential|high ?rise|attic|roof|garage) (?:is )?(?:on )?fire(?! alarm)|(?:fire|smoke) (?:in|from) (?:the|a) (?:building|house|apartment|structure|basement|dwelling|kitchen)|smoke (?:coming |showing )?from (?:the|a) (?:building|house|roof|apartment|structure|window|basement)|smoke (?:and|or) (?:fire|flames) showing|working fire|(?:stove|oven|electrical|chimney|appliance|dryer|laundry|deck|porch) fire", "Structure fire", "fire", P1, Fire),
     (r"stuck in (?:an |the )?elevator|elevator (?:rescue|entrapment)|occupied elevator|elevator,? occupied|stuck ele\w+,? occupied", "Elevator rescue", "rescue", P3, Fire),
     (r"(?:vehicle|car|auto|truck|bus) (?:is )?(?:on )?fire(?! (?:department|station|engine))", "Vehicle fire", "fire", P2, Fire),
@@ -35,13 +38,14 @@ const TABLE: &[Row] = &[
     (r"carbon monoxide|\bc\.?o\.? (?:alarm|detector|leak)\b", "Carbon monoxide alarm", "hazmat", P2, Fire),
     (r"hazmat|hazardous material|chemical spill|fuel spill", "Hazmat", "hazmat", P2, Fire),
     (r"(?:automatic |commercial |residential )?fire alarm|smoke (?:alarm|detector)|alarm bells|water ?flow alarm|alarm sounding|pull station", "Fire alarm", "alarm", P3, Fire),
-    (r"(?:wires?|liars) (?:down|arcing|burning)|electrical (?:hazard|odor|problem)|power ?lines? down|transformer|arcing", "Wires down", "utility", P3, Fire),
+    (r"(?:wires?|liars) (?:down|arcing|burning|hanging)|\b(?:low|down)[- ]?hanging (?:wire|cable|power ?line)s?\b|electrical (?:hazard|odor|problem)|power ?lines? down|transformer|arcing", "Wires down", "utility", P3, Fire),
     (r"odor of smoke|smell of smoke|smoke (?:condition|investigation|in the area)|haze of smoke", "Smoke investigation", "fire", P2, Fire),
     (r"rollover|overturned (?:vehicle|car)|(?:collision|crash|accident|mvc|mva|pdc|pic)s? with (?:injur(?:y|ies)|entrapment)|person(?:al)? injury (?:collision|accident|crash)|injury (?:collision|crash|accident)|(?:pedestrian|(?:bi|motor)?cyclist) (?:was |has been )?(?:struck|hit)|struck by (?:a )?(?:vehicle|car)|(?:motorcycle|bicycle|auto) (?:accident|crash|collision|versus)|(?:auto|vehicle|car) (?:vs|versus) ped(?:estrian)?", "Crash with injuries", "crash", P2, Fire),
     (r"hit and run|hit-and-run", "Hit and run", "crash", P3, Police),
     (r"(?:vehicle|traffic|motor vehicle|car|auto|property damage) (?:collision|crash|accident)|collision|fender bender|\bmv[ac]\b|\bcrash\b|\baccident\b|10-?50\b|(?:trailer|car|truck|vehicle|suv|van|bus) (?:versus|vs) (?:car|truck|vehicle|suv|van|bus|pole|tree)", "Crash", "crash", P3, Police),
-    (r"overdose|\bnarcan\b|unresponsive|unconscious|passed out|not responsive", "Unconscious person", "medical", P1, Ems),
-    (r"(?:decreased?|altered) (?:loc\b|velocity\b|illicit\b|llc\b|(?:level of )?consciousness|mental status)", "Decreased consciousness", "medical", P2, Ems),
+    // "Reported unconscious person" is often written down as "report on conscious person". Nobody is sent to one of those.
+    (r"overdose|\bnarcan\b|unresponsive|unconscious|\bconscious person|passed out|not responsive", "Unconscious person", "medical", P1, Ems),
+    (r"(?:decreased?|altered) (?:l[oe]c\b|lc\b|lcls\b|velocity\b|illicit\b|llc\b|(?:level of )?consciousness|mental status)", "Decreased consciousness", "medical", P2, Ems),
     (r"troubled? breathing|difficulty breathing|shortness of breath|breathing (?:problem|difficult)|respiratory distress|asthma|\bsob\b", "Trouble breathing", "medical", P2, Ems),
     (r"chest pains?|\bchest ?(?:ain|pane|stain|tain)\b|\bchest ?(?:bane|ane|stain|aim)\b|(?:charlie|delta) test (?:lane|pain)\b|heart attack|cardiac (?:problem|event)|\bstemi\b|heart (?:problem|palpitations)", "Chest pain", "medical", P2, Ems),
     (r"\bstroke\b|\bcva\b|\bcharlie cba\b|slurred speech|facial droop", "Stroke", "medical", P2, Ems),
@@ -200,7 +204,7 @@ mod tests {
 
     #[test]
     fn one_name_for_one_kind() {
-        for (ai, want) in [("Fall Evaluation Routine", "Fall"), ("Decreased LOC", "Decreased consciousness"), ("Sick", "Sick or injured person"), ("Brushfire", "Outside fire"), ("Suspicious person/vehicle", "Suspicious person or vehicle"), ("Abdominal pain", ""), ("Custody dispute", ""), ("High rise fire", "Structure fire")] {
+        for (ai, want) in [("Fall Evaluation Routine", "Fall"), ("Decreased LOC", "Decreased consciousness"), ("Decreased LEC", "Decreased consciousness"), ("Conscious person", "Unconscious person"), ("Conscious and alert", ""), ("Sick", "Sick or injured person"), ("Brushfire", "Outside fire"), ("Suspicious person/vehicle", "Suspicious person or vehicle"), ("Abdominal pain", ""), ("Custody dispute", ""), ("High rise fire", "Structure fire")] {
             assert_eq!(usual_name(ai).map_or("", |k| k.name), want, "{ai}");
         }
     }

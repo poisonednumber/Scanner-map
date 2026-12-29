@@ -153,6 +153,22 @@ async fn recorders_can_send_calls_and_people_can_play_them() {
 }
 
 #[tokio::test]
+async fn of_two_recorders_the_clearer_recording_is_kept() {
+    let p = Program::start().await;
+    let key = p.admin_with_key().await;
+    let at = now_s();
+    let heard = |errors: i64| sdrtrunk(&key, 101, at).text("frequencies", json!([{ "freq": 851_012_500, "pos": 0, "len": 1, "errorCount": errors, "spikeCount": 0 }]).to_string());
+    assert!(p.upload("/api/call-upload", heard(100)).await.1.contains("Call imported"));
+    let signal = async || p.finished(1).await[0]["signal"].clone();
+    assert_eq!(signal().await, 90);
+    for (errors, kept) in [(80, 90), (10, 99), (90, 99)] {
+        assert!(p.upload("/api/call-upload", heard(errors)).await.1.contains("duplicate call rejected"));
+        assert_eq!(signal().await, kept, "after a copy with {errors} errors");
+    }
+    assert_eq!(p.finished(1).await.len(), 1);
+}
+
+#[tokio::test]
 async fn strangers_cannot_change_or_see_what_they_should_not() {
     let p = Program::start().await;
     // Behind some proxies everything seems to come from this computer, so that alone must not be enough.

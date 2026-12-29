@@ -20,6 +20,8 @@ const QUIET: i64 = 10 * MINUTE;
 /// Two listings of one event are opened about the same time and close together.
 const OPENED_WITHIN: i64 = 30 * MINUTE;
 const NEAR_M: f64 = 600.0;
+/// Read out again this soon, a place the map could only guess at says nothing about how far apart they are.
+const GUESSED_WITHIN: i64 = 10 * MINUTE;
 /// A pair is looked at again when more was said, this often at most.
 const PAIR_LOOKS: u8 = 3;
 /// Questions of each kind in one round, so calls coming in never wait long.
@@ -83,11 +85,13 @@ fn could_be_one(a: &Open, b: &Open) -> bool {
     if x.units.iter().any(|u| is_shared(y, &u.name)) || a.memory.spot.misheard(&b.memory.spot) {
         return true;
     }
-    match (&x.placement, &y.placement) {
-        (Some(p), Some(q)) => metres((p.lat, p.lon), (q.lat, q.lon)) < NEAR_M,
-        // One of them has no place yet: they are candidates when the same channel spoke of both.
-        _ => x.category == y.category && a.memory.channels.iter().any(|c| b.memory.channels.iter().any(|d| (c.0, c.1) == (d.0, d.1))),
-    }
+    // One of them has no place yet: they are candidates when the same channel spoke of both.
+    let same_channel = || x.category == y.category && a.memory.channels.iter().any(|c| b.memory.channels.iter().any(|d| (c.0, c.1) == (d.0, d.1)));
+    let (Some(p), Some(q)) = (&x.placement, &y.placement) else { return same_channel() };
+    // Crews of their own on both make them two, and there are many of those on a busy channel.
+    let is_guess = a.memory.spot.point.is_none() || b.memory.spot.point.is_none();
+    let both_have_crews = !x.units.is_empty() && !y.units.is_empty();
+    metres((p.lat, p.lon), (q.lat, q.lon)) < NEAR_M || is_guess && !both_have_crews && (x.opened_at - y.opened_at).abs() < GUESSED_WITHIN && same_channel()
 }
 
 impl Cad {

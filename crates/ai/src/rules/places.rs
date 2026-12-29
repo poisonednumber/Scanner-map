@@ -49,6 +49,10 @@ fn street_ending(t: &Text, k: usize, units: &[Found]) -> Option<(usize, usize)> 
     if t.low(k) == "loop" && k > 0 && is_way_round(t.low(k - 1)) {
         return None;
     }
+    // "In the local lane": part of a road, not a road.
+    if t.low(k) == "lane" && !t.toks[k].cap && k > 0 && matches!(t.low(k - 1), "local" | "express" | "left" | "right" | "middle" | "center" | "fast" | "slow" | "travel" | "turn" | "one" | "two" | "hov") {
+        return None;
+    }
     let mut from = k;
     while from > 0 && k - from < 4 {
         let p = &t.toks[from - 1];
@@ -142,7 +146,7 @@ fn counted_crossing(t: &Text, i: usize, last: Option<&Way>, units: &[Found]) -> 
     let is_long = t.number(i, 5).is_some_and(|n| n.0.len() >= LEAST_DIGITS);
     let after = last.is_some_and(|w| i > 0 && w.to == i - 1 && is_joined(i - 1));
     let other = counted(t, to + 1).is_some_and(|e| grid::is_across(t.low(to - 1), t.low(e - 1)));
-    let street = || (to + 2..to + 6).any(|k| street_ending(t, k, units).is_some_and(|s| s.0 == to + 1));
+    let street = || (to + 2..(to + 6).min(t.toks.len())).any(|k| street_ending(t, k, units).is_some_and(|s| s.0 == to + 1));
     (is_long && (after || is_joined(to) && (other || street()))).then_some(to)
 }
 
@@ -321,7 +325,7 @@ pub fn find(t: &Text, units: &[Found], area: &str) -> Vec<Spot> {
         };
         // "The outer loop before Exit Road": beside a highway these say where, elsewhere they're just talk.
         let is_highway = route(t, w.to - 1).or_else(|| route(t, w.from)).is_some_and(|r| r.1 == w.to);
-        let beside = |k: usize| (is_highway && matches!(t.low(k), "before" | "past" | "after") && t.toks[k - 1].stop == 0 && ways.iter().any(|x| x.from == k + 1)).then_some(k + 1);
+        let beside = |k: usize| (is_highway && matches!(t.low(k), "before" | "past" | "after") && t.toks[k - 1].stop == 0 && (ways.iter().any(|x| x.from == k + 1) || bare_name(t, k + 1, units).is_some())).then_some(k + 1);
         // "63rd Avenue, Hartford Road. 63rd Avenue, Hartford Road.": a crossing, read twice.
         if m.house_number.is_none() && to == w.to && let Some(j) = read_twice(t, &ways, i) {
             m.cross_streets.push(name(ways[i + 1].from, ways[i + 1].to));
@@ -365,8 +369,17 @@ pub fn find(t: &Text, units: &[Found], area: &str) -> Vec<Spot> {
     bare_addresses(t, units, area, &mut out);
     bare_crossings(t, units, &mut out);
     named_places(t, units, &mut out);
+    out.retain(|s| s.mention.house_number.is_some() || !ends_a_stretch(t, s.from));
     out.sort_by_key(|s| s.from);
     merge_repeats(out)
+}
+
+/// Words for a big road that don't say which one it is.
+pub const FREEWAY: &[&str] = &["highway", "interstate", "freeway", "expressway", "beltway", "turnpike", "tollway", "thruway", "loop"];
+
+/// "On the highway between Hartford and Tillery Road": two exits of a road without its name, which may never meet each other.
+fn ends_a_stretch(t: &Text, from: usize) -> bool {
+    (from.saturating_sub(4)..from).any(|k| t.low(k) == "between" && (k.saturating_sub(3)..k).any(|w| FREEWAY.contains(&t.low(w))) && (k..from).all(|w| t.toks[w].stop == 0))
 }
 
 /// "Apartment 204", "Unit number 12", "Unit No. 3" right after an address, and where it ends.

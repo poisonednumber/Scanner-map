@@ -2,6 +2,7 @@
 //! and the winner's confidence drops when another spot is nearly as good.
 
 use crate::GeoQuery;
+use crate::aid;
 use crate::around::BEAT_M;
 use crate::places::{self, Said};
 use crate::plane::{self, Pt};
@@ -35,10 +36,17 @@ const TYPE_MIXED_UP: f64 = 0.8;
 const TYPE_AT_CROSSING: f64 = 0.78;
 /// "The interstate between Route 121 and Route 109" is a stretch, as long as it isn't longer than this.
 const STRETCH_M: f64 = 12_000.0;
+/// Both ends were found on the same road and near each other, which speaks for both. It still isn't one spot.
+const WHOLE_STRETCH: f64 = 0.85;
+/// With only one of its ends known, this far from it and this much less sure.
+const HALF_A_STRETCH_M: f64 = 1500.0;
+const HALF_A_STRETCH: f64 = 0.7;
 /// A named place this near an address is what stands there.
 const SAME_GROUNDS_M: f64 = 200.0;
 /// A cross street said less clearly than this can't rule out an address by being elsewhere.
 const SURE_CROSS: f64 = 0.85;
+/// A misheard cross street this far off is another street altogether.
+const UNRELATED_M: f64 = 5000.0;
 /// A street or place named with nothing beside it must at least be the name that was said, give or take a letter.
 const SAME_NAME: f64 = 0.9;
 /// Speech the engine was less sure of than this doesn't carry a pin on a bare name.
@@ -62,7 +70,11 @@ const ENOUGH_NUMBERS: i64 = 4;
 
 static EXIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bexit\s+(?:number\s+)?([a-z0-9 -]+)").expect("regex"));
 
-static NOT_QUITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(before|past|after)\b").expect("regex"));
+/// The second road of a crossing, by its name on the map rather than as it was heard.
+fn other_road(label: &str) -> &str {
+    label.split_once(" & ").map_or(label, |x| x.1)
+}
+static NOT_QUITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(before|past|after|between)\b").expect("regex"));
 const NOT_QUITE_M: f64 = 500.0;
 
 #[derive(Debug, Clone)]
@@ -498,14 +510,18 @@ impl<'a> Resolver<'a> {
             .filter(|x| x.0 >= 0.86).max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
     }
 
-    /// The county this channel belongs to, where several are covered.
-    fn own_county(&self) -> Option<(&str, &Vec<Vec<Pt>>)> {
+    /// The county this address is in, where several are covered: the one the crews were told to help, or else the channel's
+    /// own. And whether it was told.
+    fn own_county(&self) -> Option<(&str, &Vec<Vec<Pt>>, bool)> {
+        if self.ix.counties.len() > 1 && let Some(n) = aid::sent_to(&self.q.transcript, &self.q.mention.text, &self.ix.counties) && let Some(o) = self.ix.outlines.get(n) {
+            return Some((&self.ix.counties[n], o, true));
+        }
         let core = |s: &str| s.to_lowercase().split_whitespace().take_while(|w| !matches!(*w, "county" | "parish" | "borough")).map(str::to_string).collect::<Vec<_>>();
         let area = core(&self.q.area);
         if self.ix.counties.len() < 2 || area.is_empty() || !["county", "parish", "borough"].iter().any(|w| self.q.area.to_lowercase().contains(w)) {
             return None;
         }
-        self.ix.counties.iter().zip(&self.ix.outlines).find(|(n, _)| core(n) == area).map(|(n, o)| (n.as_str(), o))
+        self.ix.counties.iter().zip(&self.ix.outlines).find(|(n, _)| core(n) == area).map(|(n, o)| (n.as_str(), o, false))
     }
 
     /// Adjusts for the spoken town, the channel's area, cross streets and recent activity nearby.
@@ -529,9 +545,9 @@ impl<'a> Resolver<'a> {
                 c.reasons.push(format!("this channel covers {}", t.name));
             }
         }
-        if let Some((county, outline)) = self.own_county() {
+        if let Some((county, outline, is_told)) = self.own_county() {
             if plane::dist_to_area(c.at, outline) < 1500.0 {
-                c.reasons.push(format!("this channel covers {county}"));
+                c.reasons.push(if is_told { format!("the crews were sent to {county}") } else { format!("this channel covers {county}") });
             } else {
                 // Crews do cross the line to help, so it can still win when nothing at home fits.
                 c.score *= 0.72;
@@ -539,7 +555,7 @@ impl<'a> Resolver<'a> {
                 if c.method == GeoMethod::Street {
                     c.score = c.score.min(TOSS_UP);
                 }
-                c.reasons.push(format!("but this channel covers {county}"));
+                c.reasons.push(if is_told { format!("but the crews were sent to {county}") } else { format!("but this channel covers {county}") });
             }
         }
         // A corner or a stretch was found by its cross streets already.
@@ -569,6 +585,9 @@ impl<'a> Resolver<'a> {
                         c.score = c.score.max(TYPE_MIXED_UP);
                     }
                     c.reasons.push(format!("{label} is {d:.0} m away, as said"));
+                } else if *like < SURE_CROSS && d > UNRELATED_M {
+                    // "Fairgreen Court" misheard, and the nearest name to it is across the county: that one wasn't meant, and nothing is known.
+                    c.score *= 0.95;
                 } else if d.is_finite() {
                     // A cross street that was itself hardly understood says less.
                     c.score *= if d < 900.0 { 0.9 } else if *like < SURE_CROSS { 0.85 } else { 0.62 };
@@ -633,16 +652,30 @@ impl<'a> Resolver<'a> {
         let strong = |f: &[Cand]| f.iter().any(|c| c.score > 0.6);
         if let Some(s) = street.as_ref().filter(|_| !strong(&found)) {
             let mut at = vec![];
+            let is_between = m.text.to_lowercase().contains("between");
             for x in &crosses {
-                at.push(self.crossing(s, x)?);
+                let mut met = self.crossing(s, x)?;
+                // "Interstate 495 between Hartwell Plague and Tillery Road": few roads meet a highway, so the name alone will do when the type was misheard too.
+                if met.is_empty() && is_between && street::is_highway_name(s) && let Some((name, last)) = x.rsplit_once(' ') && street::kind_of(&last.to_lowercase()).is_none() {
+                    met = self.crossing(s, name)?;
+                }
+                at.push(met);
+            }
+            // Only one end was understood: it's somewhere along there, not at that exit.
+            if is_between && let [a, b] = &mut at[..] && a.is_empty() != b.is_empty() {
+                for c in a.iter_mut().chain(b) {
+                    c.score *= HALF_A_STRETCH;
+                    c.radius = c.radius.max(HALF_A_STRETCH_M);
+                    c.reasons.push("only one end of the stretch was understood".into());
+                }
             }
             // "between X and Y": the middle of that stretch.
-            let stretch = if m.text.to_lowercase().contains("between") { self.stretch(&at, &streets)? } else { None };
+            let stretch = if is_between { self.stretch(&at, &streets)? } else { None };
             if let Some((mid, half, a, b)) = stretch {
-                found.push(Cand { at: mid, label: format!("{} between {} and {}", streets[0].road.label, crosses[0], crosses[1]), score: a.score.min(b.score) * 0.7, radius: half, method: GeoMethod::Block, reasons: vec![a.reasons[0].clone(), b.reasons[0].clone()], alike: None, like: None, is_same_name: false });
+                found.push(Cand { at: mid, label: format!("{} between {} and {}", streets[0].road.label, other_road(&a.label), other_road(&b.label)), score: a.score.min(b.score) * WHOLE_STRETCH, radius: half, method: GeoMethod::Block, reasons: vec![a.reasons[0].clone(), b.reasons[0].clone()], alike: None, like: None, is_same_name: false });
             } else if let [a, b] = &at[..] && let (Some(a), Some(b)) = (best(a), best(b)) && plane::dist(a.at, b.at) < 1500.0 {
                 let mid = ((a.at.0 + b.at.0) / 2.0, (a.at.1 + b.at.1) / 2.0);
-                found.push(Cand { at: mid, label: format!("{s} between {} and {}", crosses[0], crosses[1]), score: a.score.min(b.score) * 0.97, radius: plane::dist(a.at, b.at) / 2.0 + 30.0, method: GeoMethod::Block, reasons: vec![a.reasons[0].clone(), b.reasons[0].clone()], alike: None, like: None, is_same_name: false });
+                found.push(Cand { at: mid, label: format!("{s} between {} and {}", other_road(&a.label), other_road(&b.label)), score: a.score.min(b.score) * 0.97, radius: plane::dist(a.at, b.at) / 2.0 + 30.0, method: GeoMethod::Block, reasons: vec![a.reasons[0].clone(), b.reasons[0].clone()], alike: None, like: None, is_same_name: false });
             } else {
                 // With a number that can't be found, the crossing is where to look, less exactly.
                 let doubt = match (number, streets.first()) { (Some(n), Some(s)) => self.impossible(n, s.road)?, _ => None };
@@ -669,7 +702,7 @@ impl<'a> Resolver<'a> {
         if place.is_none() && number.is_none() && crosses.is_empty() && !strong(&found) && streets.first().is_none_or(|s| s.like < 0.9) && let Some(s) = street.as_ref().filter(|s| !street::is_highway_name(s)) {
             found.extend(self.place(s, &LocationMention::default())?.into_iter().map(|mut c| { c.score *= 0.9; c }));
         }
-        // "Before the exit road" isn't at it.
+        // "Before the exit road" isn't at it, and neither is "between" two of which only one was understood.
         if NOT_QUITE.is_match(&m.text) {
             for c in found.iter_mut().filter(|c| c.method == GeoMethod::Intersection) {
                 c.radius = c.radius.max(NOT_QUITE_M);

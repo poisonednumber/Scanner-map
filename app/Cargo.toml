@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+futures-util.workspace = true
 sm-core.workspace = true
 sm-audio.workspace = true
 sm-engine.workspace = true
@@ -38,4 +39,3 @@ reqwest = { workspace = true, features = ["cookies"] }
 tempfile.workspace = true
 zip.workspace = true
 tokio-tungstenite = "0.28"
-futures-util.workspace = true

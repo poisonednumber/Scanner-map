@@ -14,7 +14,8 @@ use sm_core::{Extraction, LocationMention, Priority, Service, TalkgroupRole, Uni
 use std::sync::LazyLock;
 use text::Text;
 
-pub(crate) use places::same_spot;
+pub(crate) use places::{FREEWAY, same_spot};
+pub(crate) use status::frees_others;
 
 /// Dispatch wording.
 static SENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:respond(?: (?:to|for|on))?\b|box alarm|box area|caller (?:states|advis|report)|report(?:ed|s|ing)? (?:of|a)\b|for (?:a|an|the) \w+|reference (?:a|the)|start (?:for|to)|units? (?:to|for)|call for service|priority (?:one|two|three|four|\d)|cross(?:es)? (?:street|of)|time ?out|complainant|on box)").expect("regex"));
@@ -106,10 +107,37 @@ pub fn extract(req: &ExtractRequest) -> Extraction {
     if whole.is_empty() {
         return Extraction { by: "rules".into(), ..Default::default() };
     }
-    let mut parts = split(whole, &req.area).into_iter().map(|p| one(p, req));
+    let parts = split(whole, &req.area);
+    // An address read out twice counts once, which hides where the next call starts; each part alone shows it.
+    let parts = if parts.len() > 1 { parts.into_iter().flat_map(|p| split(p, &req.area)).collect() } else { parts };
+    let mut parts = once_each(parts.into_iter().map(|p| one(p, req)).collect()).into_iter();
     let mut first = parts.next().unwrap_or_default();
     first.others = parts.collect();
     first
+}
+
+/// "4200 Hartford Drive, house fire, ... Special alarm, 4200 Hartford Drive, ...": more units for a call read out before.
+fn once_each(parts: Vec<Extraction>) -> Vec<Extraction> {
+    // With another place in it, it tells of something more.
+    let is_again = |a: &Extraction, b: &Extraction| {
+        let known = |m: &LocationMention| a.locations.iter().any(|l| l.house_number == m.house_number && same_spot(l, m));
+        b.locations.iter().any(|m| m.house_number.is_some()) && b.locations.iter().all(known)
+    };
+    parts.into_iter().fold(vec![], |out: Vec<Extraction>, p| {
+        let Some(at) = out.iter().position(|o| is_again(o, &p)) else { return out.into_iter().chain([p]).collect() };
+        out.into_iter().enumerate().map(|(i, o)| if i == at { with_more(o, &p) } else { o }).collect()
+    })
+}
+
+fn with_more(o: Extraction, more: &Extraction) -> Extraction {
+    let units = more.units.iter().filter(|u| !o.units.iter().any(|x| x.name == u.name)).cloned().collect::<Vec<_>>();
+    let told = more.milestones.iter().filter(|m| !o.milestones.contains(m)).cloned().collect::<Vec<_>>();
+    let is_named = o.incident_type.as_deref().is_some_and(|t| ![UNKNOWN.name, UNNAMED.name, LOCAL.name].contains(&t));
+    let said = if is_named || more.incident_type.is_none() { o.clone() } else { more.clone() };
+    Extraction {
+        units: o.units.into_iter().chain(units).collect(), milestones: o.milestones.into_iter().chain(told).collect(), is_new_dispatch: o.is_new_dispatch || more.is_new_dispatch,
+        incident_type: said.incident_type, category: said.category, priority: said.priority, service: said.service, summary: said.summary, ..o
+    }
 }
 
 fn one(src: &str, req: &ExtractRequest) -> Extraction {
@@ -126,6 +154,9 @@ fn one(src: &str, req: &ExtractRequest) -> Extraction {
     let named_care = CARE_FIRST.is_match(src) && spots.iter().any(|s| s.mention.house_number.is_some());
     let cared = dispatcher && (named_care || !found.is_empty() && (CARE.is_match(src) || CARE_FIRST.is_match(src))) || dispatcher && read_out(&t, &found, &spots, req.service) && only_care(&found);
     let plain = kinds.iter().find(own).or(kinds.first());
+    // "House fire with reported entrapment" is a fire first; that somebody is trapped is told beside it.
+    let burning = kinds.iter().find(|k| k.name == "Structure fire").filter(|_| plain.is_some_and(|p| p.name == types::TRAPPED));
+    let plain = burning.or(plain);
     // "Sick person" and "service call" are said of much that has a better name.
     let is_vague = plain.is_none_or(|k| matches!(k.name, "Sick or injured person" | "Service call"));
     let heard = if dispatcher && is_vague && (cared || read_out(&t, &found, &spots, req.service)) { types::heard(src).filter(|h| plain.is_none_or(|p| h.priority < p.priority || p.name == "Service call" || h.name == "Fall")) } else { None };
@@ -151,7 +182,7 @@ fn one(src: &str, req: &ExtractRequest) -> Extraction {
     join_place(&mut spots);
     let incident_status = status::incident(src).filter(|_| !is_new);
     let priority = spoken_priority(src).or_else(|| by_care(src, kind.map(|k| k.priority)));
-    let milestones = if is_new { vec![] } else { milestones::find(src) };
+    let milestones = if !is_new { milestones::find(src) } else if burning.is_some() { vec!["Someone reported trapped".to_string()] } else { vec![] };
     let locations: Vec<LocationMention> = spots.into_iter().map(|s| s.mention).collect();
     let summary = kind.map(|k| locations.first().map_or_else(|| k.name.to_string(), |l| format!("{} at {}", k.name, l.text)));
     Extraction {
@@ -272,6 +303,17 @@ mod split_tests {
     use super::*;
 
     #[test]
+    fn more_units_for_a_fire_read_out_before() {
+        let t = "Talk Group 8 Alpha 7, 4200, Hartford Court, structure fire residential, Box Area 4301, Engine 816, Engine 820, respond on Talk Group 8 Alpha 7. Local Alarm, 319, Tillery Court, Cross Street, Tillery Drive, service call, water issue with electrical hazard, Box Area 4609, Engine 837, proceed on Talk Group 121. Talk Group 8 Alpha 7, Special Alarm, 4200, Hartford Court, structure fire residential with reported entrapment, ALS, Box Area 4301, Medic 804, respond on Talk Group 8 Alpha 7.";
+        let ex = extract(&ExtractRequest { transcript: t.into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() });
+        let units = |e: &Extraction| e.units.iter().map(|u| u.name.clone()).collect::<Vec<_>>().join("+");
+        assert_eq!((ex.incident_type.as_deref(), units(&ex).as_str(), ex.others.len()), (Some("Structure fire"), "Engine 816+Engine 820+Medic 804", 1));
+        assert_eq!(ex.milestones, ["Someone reported trapped"]);
+        let water = &ex.others[0];
+        assert_eq!((water.incident_type.as_deref(), units(water).as_str(), water.locations.len()), (Some("Wires down"), "Engine 837", 1));
+    }
+
+    #[test]
     fn two_dispatches_in_one_breath() {
         let read = |t: &str| {
             let ex = extract(&ExtractRequest { transcript: t.into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() });
@@ -382,6 +424,31 @@ mod split_tests {
         let l = run("Outer Loop of Capital Beltway before Sample Avenue, chest pain, Ambulance 702.");
         assert_eq!(l.iter().map(|l| (l.street.as_deref().unwrap_or(""), l.cross_streets.join("+"))).collect::<Vec<_>>(), [("Capital Beltway", "Sample Avenue".to_string())]);
         assert_eq!(run("Crash on the inner loop of the beltway, Ambulance 702.")[0].street.as_deref(), Some("beltway"));
+    }
+
+    #[test]
+    fn a_freeway_between_two_exits() {
+        let run = |t: &str| extract(&ExtractRequest { transcript: t.into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() }).locations;
+        for (said, road, a, b) in [
+            ("Inner loop of 495 between Hartford Pike, Tillery Ave, about a mile before Tillery on the left shoulder, crash, Truck 716.", "495", "Hartford Pike", "Tillery Ave"),
+            ("Interno of 495 between Hartwell Plague, Tillery Ave, on the left shoulder, crash, Truck 716.", "495", "Hartwell Plague", "Tillery Ave"),
+            ("Truck 716 responding, crash BLS Interloop, 495, Hartford Ave, Tillery Ave on the right shoulder.", "495", "Hartford Ave", "Tillery Ave"),
+            ("Cooperative Loop, 495, Hartford Pike, and Old Tillery Rd. Left shoulder, crash, Ambulance 741.", "495", "Hartford Pike", "Old Tillery Rd"),
+            ("Responding, crash. Power loop 495. St. Hartford Avenue and Tillery Avenue. Medic 741.", "495", "St. Hartford Avenue", "Tillery Avenue"),
+            ("Northbound Interstate 270, B2, Route 28, Tillery Grove Rd, the local lane, crash, Ambulance 742.", "270", "Route 28", "Tillery Grove Rd"),
+            ("Paramedic 732, northbound 270 and between 370 and West Tillery.", "270", "Route 370", "West Tillery"),
+            ("Interstate 270, between Interstate 370 and Hartford Village Ave, in the local lanes, crash, Ambulance 742.", "270", "Interstate 370", "Hartford Village Ave"),
+        ] {
+            let l = run(said);
+            assert_eq!(l.len(), 1, "{said} {l:?}");
+            assert!(l[0].street.as_deref().is_some_and(|s| s.ends_with(road)) && l[0].text.contains("between"), "{said} {l:?}");
+            assert_eq!(l[0].cross_streets, [a, b], "{said}");
+        }
+        // Without a freeway nothing is between anything, and a crew is no exit.
+        for said in ["Ambulance 702, 495 Hartford Road, Tillery Lane, fall.", "Crash, Interstate 270, Hartford Road, Ambulance 742.", "Interstate 270, Hartford Road, Paramedic Engine Road, crash.", "13000, I-11, Hartford Rd, Tillery Rd, service call, Engine 721."] {
+            assert!(run(said).iter().all(|l| l.cross_streets.len() < 2), "{said} {:?}", run(said));
+        }
+        assert_eq!(run("Inner loop of the Capital Beltway before Hartford, crash, Ambulance 702.")[0].cross_streets, ["Hartford"]);
     }
 
     #[test]

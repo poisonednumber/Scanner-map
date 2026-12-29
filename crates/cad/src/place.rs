@@ -140,6 +140,12 @@ impl Spot {
         street && (cut || one_digit_off(a, b)) || self.same_building(o)
     }
 
+    /// The same number on a street of the same name, wherever the map put each of them.
+    pub fn same_words(&self, o: &Self) -> bool {
+        let unplaced = |s: &Self| Self { point: None, ..s.clone() };
+        self.number.is_some() && self.number == o.number && unplaced(self).compare(&unplaced(o)) == Match::Same
+    }
+
     /// One building, whatever flat was heard.
     pub fn same_building(&self, o: &Self) -> bool {
         let whole = |s: &Self| Self { apartment: None, ..s.clone() };

@@ -231,6 +231,15 @@ impl<'a> Board<'a> {
         self.note(id, at, "status", text, call)
     }
 
+    /// Puts back in service who is on an incident without being named or heard in this call. Who takes a patient away goes on doing so.
+    pub fn rest_is_done(&mut self, id: i64, f: &Facts) -> Result<()> {
+        let stays = |unit: i64| f.speaker == Some(unit) || f.units.iter().any(|m| m.unit == unit);
+        for u in self.incident(id)?.units.into_iter().filter(|u| u.cleared_at.is_none() && !stays(u.unit_id) && !matches!(u.status, UnitStatus::Transporting | UnitStatus::AtHospital)) {
+            self.report(&Meant { unit: u.unit_id, status: Some(UnitStatus::Available) }, Some(id), false, f)?;
+        }
+        Ok(())
+    }
+
     /// Turning points, each once. Whoever reports one from the working channel is there.
     pub fn reported(&mut self, id: i64, f: &Facts, milestones: &[String]) -> Result<()> {
         let known = self.incident(id)?.progress;

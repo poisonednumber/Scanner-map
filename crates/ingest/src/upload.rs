@@ -95,6 +95,7 @@ pub fn interpret_upload(form: UploadForm) -> Upload {
         started_at,
         duration_ms,
         signal: form.json(&["frequencies"]).and_then(|f| record::from_errors(&f, ["errorCount", "spikeCount"], duration_ms)),
+        bit_errors: form.json(&["frequencies"]).and_then(|f| record::bit_errors(&f, "errorCount", duration_ms)),
         freq_hz: form.num(&["frequency"]).and_then(hz),
         emergency: form.is_set("emergency"),
         encrypted: form.is_set("encrypted"),

@@ -162,6 +162,8 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
             Match::Same if same_kind && (shared || quiet < GONE_COLD || f.at - o.memory.sent_at < 2 * REREAD) => return Ok(Verdict::One(i.id)),
             Match::Same if related(&i.category, kind) && (shared || f.at - i.opened_at < TURNED_INTO) => return Ok(Verdict::One(i.id)),
             Match::Different if related(&i.category, kind) && f.at - i.opened_at < SAME_NUMBER && f.spot.misheard(&o.memory.spot) => return Ok(Verdict::One(i.id)),
+            // Both counties send the same truck to 1290 Main Street: one fire, however many towns have a Main Street.
+            Match::Different if same_kind && f.at - i.opened_at < SAME_NUMBER && f.spot.same_words(&o.memory.spot) && (shared || same_crew(c, f, i)?) => return Ok(Verdict::One(i.id)),
             // The same crews to the same building: the flat was misheard once.
             Match::Different if same_kind && shared && f.at - i.opened_at < REREAD && f.spot.same_building(&o.memory.spot) => return Ok(Verdict::One(i.id)),
             // Crews repeating on their own channel what they were just sent to; the map couldn't tell where it is.
@@ -186,6 +188,17 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
         return Ok(Verdict::Again(o.incident.id));
     }
     Ok(otherwise)
+}
+
+/// Whether a unit on this call is at work on that incident under its neighbours' listing: each system keeps its own.
+fn same_crew(c: &Connection, f: &Facts, i: &Incident) -> Result<bool> {
+    let mut q = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM units me JOIN units o ON o.key=me.key WHERE me.id=?1 AND o.id=?2)")?;
+    for (a, b) in f.units.iter().flat_map(|a| i.units.iter().filter(|b| b.cleared_at.is_none()).map(move |b| (a.unit, b.unit_id))) {
+        if q.query_row([a, b], |r| r.get(0))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn everybodys(c: &Connection, f: &Facts) -> Result<bool> {

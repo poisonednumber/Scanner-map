@@ -6,13 +6,14 @@
   import { player } from '../../lib/player.svelte'
   import { sound, sounds } from '../../lib/sounds.svelte'
   import type { Priority } from '../../lib/types'
-  import { usual, wall, type WallPrefs } from '../../lib/wall.svelte'
+  import { usual, wall, wallPhone, type WallPrefs } from '../../lib/wall.svelte'
   import PulseSettings from './PulseSettings.svelte'
   import { flags, overlays, type Flag } from './overlays.svelte'
   // Changes show at once behind it. `map` leaves out what only matters on the map.
   let { map = true, hours }: { map?: boolean; hours?: { list: [number, string][]; now: number | null; pick: (hours: number) => void } } = $props()
   const p = $derived(wall.prefs)
-  const shown: Flag[] = ['rail', 'ticker', 'pulse', 'units', 'flows', 'places', 'fire', 'police', 'glow', 'heat', 'radar', 'warnings']
+  // A phone has no room for these two, and shows what is said on the card.
+  const shown: Flag[] = [...(wallPhone.current ? [] : ['rail', 'ticker'] as const), 'pulse', 'units', 'flows', 'places', 'fire', 'police', 'glow', 'heat', 'radar', 'warnings']
   const spans: [number, string][] = [[1, 'The last minute'], [5, 'The last 5 minutes'], [15, 'The last 15 minutes'], [30, 'The last 30 minutes'], [60, 'The last hour']]
   let box = $state<HTMLElement>()
   $effect(() => box?.focus())

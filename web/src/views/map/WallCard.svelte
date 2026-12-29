@@ -64,7 +64,7 @@
   {#if units.length}
     <ul class="units" aria-label="Units">{#each units.slice(0, UNITS) as u (u.unitId)}<li class={[u.status, { gone: u.clearedAt }]}><strong>{u.name}</strong><span>{u.clearedAt ? 'Cleared' : likelyThere(u, live.now) ? LIKELY : unitStatuses[u.status]}</span></li>{/each}{#if units.length > UNITS}<li><span>+{units.length - UNITS} more</span></li>{/if}</ul>
   {/if}
-  {#if incident ? adds(incident) : call?.summary}<p class="sum">{incident?.summary ?? call?.summary}{#if incident?.summaryByAi} <span class="ai" title="Written by AI from the radio calls">AI</span>{/if}</p>{/if}
+  {#if incident ? adds(incident) : call?.summary}<p class="sum">{#if incident?.summaryByAi}<span class="ai" title="Written by AI from the radio calls">AI</span>{/if}{incident?.summary ?? call?.summary}</p>{/if}
   <div class="talk" bind:this={box}>
     {#each lines as l (l.key)}<p><time class="num dim">{clock(l.at)}</time><span>{#if l.who}<b class="who"><Speaker who={l.who} /></b>{/if}{l.text}</span></p>{/each}
     {#each coming as c (c.id)}<p class="coming"><Icon name="listen" size={18} /><span><b>{c.tgLabel}</b> New radio traffic. {words(c)}</span></p>{/each}
@@ -77,10 +77,10 @@
   h2 { font: 600 clamp(1.625rem, 2.5vw, 3rem)/1.05 var(--font-sign); } .where { font-size: 1.2em; font-weight: 500; }
   .close { display: flex; align-items: center; gap: 8px; font-weight: 600; } .close i { width: 0.7em; height: 0.7em; border-radius: 50%; }
   .units { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5em, 1fr)); gap: 6px; } .units li { display: grid; padding: 5px 9px; background: var(--raised); border-left: 4px solid var(--line-strong); } .units span { font-size: 0.82em; color: var(--ink-2); } .units .on_scene { border-left-color: var(--p1); } .units .en_route { border-left-color: var(--p2); } .units .gone { opacity: 0.55; }
-  .sum { padding-left: 12px; border-left: 3px solid var(--line-strong); }
+  .sum { padding-left: 12px; border-left: 3px solid var(--line-strong); } .sum .ai { margin: 0 6px 0 0; }
   .talk { min-height: 0; overflow: hidden auto; scrollbar-width: none; display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); } .talk p { display: grid; grid-template-columns: 4.6em 1fr; gap: 8px; overflow-wrap: anywhere; } .talk time { font-size: 0.85em; padding-top: 0.15em; } .talk p:last-child { font-weight: 500; }
   .who { margin-right: 0.45em; }
   .talk .coming { grid-template-columns: 18px 1fr; align-items: start; animation: pulse 1.4s ease-in-out infinite alternate; } @keyframes pulse { from { opacity: 0.55; } to { opacity: 1; } }
-  @media (max-width: 760px) { .card { top: auto; left: 10px; bottom: 34px; width: auto; max-height: 52%; padding: 12px 14px; gap: 9px; } .units { display: flex; flex-wrap: wrap; } .units li { padding: 2px 8px; } .units span { display: none; } .sum { display: none; } .talk { min-height: 5.5em; } .talk p { grid-template-columns: 1fr; gap: 0; } .talk time { display: none; } }
+  @media (max-width: 760px) { .card { top: auto; left: 10px; bottom: 34px; width: auto; max-height: 52%; padding: 12px 14px; gap: 9px; } .units { display: flex; flex-wrap: wrap; } .units li { padding: 2px 8px; } .units span { display: none; } .sum { padding-left: 8px; font-size: 0.8125rem; line-height: 1.35; flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; } .talk { min-height: 5.5em; } .talk p { grid-template-columns: 1fr; gap: 0; } .talk time { display: none; } }
   @media (prefers-reduced-motion: reduce) { .talk .coming { animation: none; } }
 </style>

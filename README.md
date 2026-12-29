@@ -22,7 +22,7 @@
 Scanner Map listens to your radio recorder, writes down what was said, works out where it happened, and shows it as it unfolds: pins on a map,
 a dispatch board with incidents and units, alerts on your phone, and Discord. It's one program that runs on your own computer, with nothing else to install on Windows and Linux.
 
-> **Version 3 is a complete rewrite, and it's in beta.** [What's new in beta 5](docs/releases/3.0.0-beta.5.md). It has mostly been used on Windows with an NVIDIA card. Linux, macOS, Docker, and AMD and Intel
+> **Version 3 is a complete rewrite, and it's in beta.** [What's new in beta 6](docs/releases/3.0.0-beta.6.md). It has mostly been used on Windows with an NVIDIA card. Linux, macOS, Docker, and AMD and Intel
 > graphics are new, so please tell us how it goes, on [Discord](https://discord.gg/X7vej75zZy) or under [issues](https://github.com/poisonednumber/Scanner-map/issues).
 
 ## Install
@@ -205,6 +205,8 @@ an unsure place stays a suggestion until you say otherwise. **Insights** shows h
 
 Talkgroups can be imported in one click from an SDRTrunk playlist or Trunk Recorder CSV found on the computer, from a Trunk Recorder Pro,
 from a list you have in almost any format, or online: enter your ZIP code, pick the system, press Add. No website to visit.
+
+Two recorders may hear the same radio system: give it the same short name in both. A call heard twice is kept once, with the clearer recording when they report bit errors.
 
 ## Transcription and AI, here or elsewhere
 

@@ -36,6 +36,8 @@ static BRINGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\brequest(?:i
 static LET_GO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)([^.?!]*?\b\d{2,4}\b[^.?!]*?)\byou(?:'ve| have|'re| are| can| may)?(?: all)?(?: been| be| now)? ?(?:placed |put |go |return |back )?(?:in|to) service\b").expect("regex"));
 /// "719, are you in service?" and "advise when you are in service" let nobody go.
 static ASKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:are you|if|when|once|advise|let (?:me|us) know|can you)\b").expect("regex"));
+/// "All other units can return in service", "everybody else can pack up": those not named are done.
+static REST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:all|any)(?: of)?(?: the)? (?:other|remaining) (?:units?|companies|crews?|apparatus)|every(?:one|body) else|the (?:rest|remainder) of (?:the |your )?(?:units|companies|crews|box|assignment))(?:'s| is| are)? ?(?:can|may)? ?(?:now |all |be |go |get )*(?:return(?:ed|ing)?|clear(?:ed)?|cancel(?:led|ed)?|pack(?:ing)? up|go(?:ing)? home|(?:back )?in(?:to)? service|back in service|available)\b").expect("regex"));
 static BARE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d{2,4}\b").expect("regex"));
 static GOING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:en ?route|responding|headed|heading|on (?:my|our) way|going to|coming from)\b").expect("regex"));
 
@@ -63,6 +65,8 @@ pub struct Facts {
     pub placement: Option<Placement>,
     /// The one unit talking about itself, when that is certain.
     pub speaker: Option<i64>,
+    /// Whoever isn't named in this call is done.
+    pub rest_done: bool,
     /// The speaker told us where it is.
     pub own_place: bool,
     pub gps: Vec<(i64, f64, f64)>,
@@ -156,7 +160,14 @@ pub fn gather(tx: &Transaction, call: &Call, ex: &Extraction, cfg: &config::Conf
     for g in &mut gps {
         g.0 = lent(tx, call.system_id, g.0)?;
     }
+    let rest_done = REST.find_iter(&call.transcript).any(|m| {
+        let (before, after) = (&call.transcript[..m.start()], &call.transcript[m.end()..]);
+        let from = before.rfind(['.', '?', '!']).map_or(0, |i| i + 1);
+        let is_question = after.find(['.', '?', '!']).is_some_and(|i| after.as_bytes()[i] == b'?');
+        !is_question && !ASKS.is_match(&before[from..])
+    });
     Ok(Facts {
+        rest_done,
         call: call.id, system: call.system_id, tgid: call.tgid, at: call.started_at, role, service: ex.service.unwrap_or(call.service), units, radios, by_dispatcher,
         spot: Spot::new(said, pinned.as_ref()).suggest(call.placement.as_ref().filter(|_| pinned.is_none())), own_place: speaker.is_some() && !moving && !ex.is_new_dispatch && OWN_PLACE.is_match(&call.transcript), pinned, placement: call.placement.clone(), speaker, gps, given: ex.channel.as_deref().map(|c| channel(tx, call, c)).transpose()?.flatten(),
     })
@@ -271,7 +282,7 @@ fn believed(tx: &Transaction, call: &Call, ex: &Extraction, named: &Named, name:
         return Ok(Some(engine));
     }
     let number = match names::sort(name, &named.key) {
-        Sort::Usual { number } => return if fire && odd_number(tx, call.system_id, &number)? { lost_digit(tx, call.system_id, &named.key, &number) } else { real() },
+        Sort::Usual { number } => return if fire && odd_number(tx, call.system_id, &number)? { if let Some(guest) = guest(tx, call, ex, named, name)? { Ok(Some(guest)) } else { lost_digit(tx, call.system_id, &named.key, &number) } } else { real() },
         Sort::Lettered { .. } if !fire => return real(),
         Sort::Lettered { number, short } => {
             if is_channel(tx, call.system_id, &short)? {
@@ -305,6 +316,26 @@ fn believed(tx: &Transaction, call: &Call, ex: &Extraction, named: &Named, name:
 fn said_short(tx: &Transaction, system: i64, named: &Named, name: &str) -> Result<Option<i64>> {
     let Some(number) = named.key.strip_prefix('M').filter(|_| name.to_lowercase().starts_with("paramedic ")) else { return Ok(None) };
     Ok(tx.query_row("SELECT id FROM units WHERE system_id=?1 AND key='E'||?2 AND incident_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM units WHERE system_id=?1 AND key='M'||?2)", params![system, number], |r| r.get(0)).optional()?)
+}
+
+/// "Anne Arundel Engine 51" where our own have three digits: a neighbour's crew, with a number of its own.
+/// Once it was sent, "Engine 51" is that crew until it is done.
+fn guest(tx: &Transaction, call: &Call, ex: &Extraction, named: &Named, name: &str) -> Result<Option<i64>> {
+    if ex.is_new_dispatch && is_neighbours(&call.transcript, name) {
+        return unit_id(tx, call.system_id, named, name, call.service).map(Some);
+    }
+    Ok(tx.query_row("SELECT id FROM units WHERE system_id=?1 AND key=?2 AND incident_id IS NOT NULL", params![call.system_id, named.key], |r| r.get(0)).optional()?)
+}
+
+/// Whether two names stand right before the unit, as a county's do. How it was spelled says little: "Anna Rundle Engine 51".
+fn is_neighbours(transcript: &str, name: &str) -> bool {
+    const OURS: &[&str] = &["box", "area", "talk", "group", "street", "st", "road", "rd", "avenue", "ave", "drive", "dr", "lane", "ln", "court", "ct", "place", "pl", "way", "terrace", "circle", "boulevard", "blvd", "alarm", "local", "response", "routine", "paramedic", "rescue", "respond", "command", "copy"];
+    let is_name = |w: &str| w.starts_with(|c: char| c.is_ascii_uppercase()) && w.chars().all(|c| c.is_alphabetic() || matches!(c, '\'' | '’')) && !OURS.contains(&w.to_lowercase().as_str()) && names::unit(&format!("{w} 1")).is_none_or(|n| matches!(names::sort(w, &n.key), Sort::Own { .. }));
+    let (text, name) = (transcript.to_ascii_lowercase(), name.to_ascii_lowercase());
+    !name.is_empty() && text.match_indices(&name).any(|(at, _)| {
+        let mut before = transcript[..at].rsplit(' ').skip(1);
+        transcript[..at].ends_with(' ') && before.next().is_some_and(is_name) && before.next().is_some_and(is_name)
+    })
 }
 
 /// "Ambulance 21" where units have three digits: the first was lost, and only one ambulance here ends in 21.

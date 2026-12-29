@@ -35,9 +35,15 @@ fn said_in(story: &str, quote: &str) -> Option<i64> {
     Some(call)
 }
 
-/// Without the sentences that add nothing.
-fn worth_saying(note: &str) -> String {
-    note.split_inclusive(". ").filter(|s| { let s = s.to_lowercase(); !NOTHING.iter().any(|n| s.contains(n)) }).collect::<String>().trim().to_string()
+/// "No injuries" when nobody spoke of any: the worst thing to make up.
+fn is_made_up(sentence: &str, story: &str) -> bool {
+    ["no injur", "no one was injured", "no one was hurt", "no one hurt", "nobody hurt", "nobody was hurt", "without injur"].iter().any(|n| sentence.contains(n)) && !["injur", "hurt"].iter().any(|w| story.contains(w))
+}
+
+/// Without the sentences that add nothing, or that nobody said.
+fn worth_saying(note: &str, story: &str) -> String {
+    let story = story.to_lowercase();
+    note.split_inclusive(". ").filter(|s| { let s = s.to_lowercase(); !NOTHING.iter().any(|n| s.contains(n)) && !is_made_up(&s, &story) }).collect::<String>().trim().to_string()
 }
 
 fn yes_or_no() -> Value {
@@ -52,7 +58,7 @@ The reader already sees the title, the address, the units and whether they were 
 Use only what is clearly said. Never write that something is unknown, unclear or not reported, and nothing about units being sent, answering or clearing. Leave out the address, unit names, call numbers, times and radio talk. Never give a person's name, phone number or date of birth. Never guess. When nothing is left to say, give an empty note.");
         let schema = json!({ "type": "object", "properties": { "note": { "type": "string" } }, "required": ["note"], "additionalProperties": false });
         let v = self.json(&system, &prompt::plain(story), schema, Prio::Low).await?;
-        let note = worth_saying(&v["note"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "));
+        let note = worth_saying(&v["note"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "), story);
         Ok((!note.is_empty() && note.chars().count() <= NOTE_CHARS && only_heard_numbers(&note, story)).then_some(note))
     }
 
@@ -95,8 +101,10 @@ mod tests {
 
     #[test]
     fn sentences_about_what_is_not_known_are_left_out() {
-        assert_eq!(worth_saying("Food on the stove. No further details."), "Food on the stove.");
-        assert_eq!(worth_saying("Patient condition unknown."), "");
+        assert_eq!(worth_saying("Food on the stove. No further details.", STORY), "Food on the stove.");
+        assert_eq!(worth_saying("Small fire in the oven. No injuries reported.", STORY), "Small fire in the oven.");
+        assert_eq!(worth_saying("Two cars. No injuries.", "[#3] Tac 1: Two cars, no injuries."), "Two cars. No injuries.");
+        assert_eq!(worth_saying("Patient condition unknown.", STORY), "");
     }
 
     #[test]

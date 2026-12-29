@@ -94,4 +94,5 @@ Settings structs: `Web.defaultTheme`, `Web.streams[]`, all of `Storage`, all of 
 ## Uploads (API key, no cookie)
 `POST /api/call-upload` and `POST /api/trunk-recorder-call-upload`, Rdio Scanner compatible. Replies are plain text: `Call imported successfully.`,
 `duplicate call rejected`, `Incomplete call data: no talkgroup` (SDRTrunk's connection test looks for this one), 401 `Invalid API key.`
+When two recorders send the same call, the clearer recording is kept if both sent error counts; the second one still gets `duplicate call rejected`.
 `GET /healthz` -> `ok`

@@ -3,7 +3,7 @@ mod common;
 
 use common::*;
 use sm_cad::{CrewEdit, IncidentEdit, Judge};
-use sm_core::{Event, GeoMethod, IncidentStatus, Placement, Priority, UnitStatus, db};
+use sm_core::{Call, Event, GeoMethod, IncidentStatus, Placement, Priority, UnitStatus, db};
 use std::sync::{Arc, Mutex};
 
 const FIRE: &str = "Box alarm, house fire, 8630 Fenton Street. Engine 74, Truck 12, Medic 25, Battalion Chief 704.";
@@ -398,6 +398,9 @@ async fn misheard_units_and_a_shared_channel() {
     }
     r.say(640, 20, 0, "Ambulance 11 on scene.").await;
     assert_eq!((named("Ambulance 11"), r.unit("AMB711").status), (0, UnitStatus::OnScene));
+    // A neighbour's crew has a number of its own, whatever our own numbers look like.
+    r.say(650, 20, 0, "4200 Hartford Drive, house fire, Engine 750, Anna Rundle Ambulance 21, respond.").await;
+    assert_eq!((named("Ambulance 21"), r.unit("AMB21").incident_id.is_some()), (1, true));
     // Nobody is on the way for over an hour.
     r.wait_until(200 + 65 * 60).await;
     let i = r.incident(ids[2]);
@@ -568,6 +571,20 @@ async fn two_counties_on_one_call() {
 }
 
 #[tokio::test]
+async fn one_fire_that_the_map_put_in_two_towns() {
+    let r = Radio::new(None);
+    let next = r.neighbour();
+    let at = |lat: f64| move |c: &mut Call| c.placement = Some(Placement { lat, lon: -77.0, label: "1290 Main St".into(), confidence: 0.94, radius_m: 15.0, method: GeoMethod::AddressPoint, ..Default::default() });
+    let home = r.tune(next);
+    let fire = r.say_with(0, DISPATCH, CONSOLE, "1290 Main Street, structure fire, Engine 849, Truck 715, Truck 814.", at(39.1)).await.unwrap();
+    r.tune(home);
+    assert_eq!(r.say_with(45, DISPATCH, CONSOLE, "1290 Main Street, structure fire, Truck 715.", at(39.3)).await, Some(fire));
+    assert!((r.incident(fire).placement.unwrap().lat - 39.1).abs() < 0.001, "it stays where it was");
+    // Other crews to the other town's Main Street: two fires.
+    assert_ne!(r.say_with(90, DISPATCH, CONSOLE, "1290 Main Street, structure fire, Engine 74.", at(39.3)).await, Some(fire));
+}
+
+#[tokio::test]
 async fn counties_with_the_same_unit_numbers_stay_apart() {
     let r = Radio::new(None);
     let next = r.neighbour();
@@ -579,6 +596,20 @@ async fn counties_with_the_same_unit_numbers_stay_apart() {
     r.tune(home);
     assert_eq!(r.say(80, DISPATCH, 101, "Engine 74 responding.").await, Some(fire));
     assert_eq!((r.incident(fire).units.len(), r.incident(fall).units.len()), (2, 1));
+}
+
+#[tokio::test]
+async fn all_other_units_can_return() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(300, TAC, 101, "Engine 74 on scene.").await;
+    let clear = |i: &sm_core::Incident| i.units.iter().filter(|u| u.cleared_at.is_some()).count();
+    r.say(400, TAC, 101, "Engine 74, once we are done all other units can return in service.").await;
+    assert_eq!(clear(&r.incident(id)), 0, "not yet");
+    r.say(500, TAC, 101, "Engine 74 is holding here. All other units can return in service.").await;
+    let i = r.incident(id);
+    assert_eq!((clear(&i), i.closed_at, r.unit("E74").incident_id), (3, None, Some(id)));
+    assert_eq!((r.unit("T12").status, r.unit("BC704").status), (UnitStatus::Available, UnitStatus::Available));
 }
 
 #[tokio::test]
@@ -830,6 +861,23 @@ async fn incidents_listed_twice_are_merged_when_allowed() {
         assert_eq!(r.open().len(), if by_hand { 2 } else { 1 });
         assert_eq!(r.incident(a).same_as, by_hand.then_some(b), "what a person worked on is only pointed out");
         if !by_hand { assert_eq!((r.incident(a).units.len(), r.incident(b).close_reason.as_deref()), (3, Some("merged"))); }
+    }
+}
+
+/// "Gabby Lane" was put in another town, as a suggestion nobody is shown a pin for.
+#[tokio::test]
+async fn a_place_that_is_only_a_guess_does_not_keep_two_listings_apart() {
+    const FIGHT: [&str; 2] = ["respond to 305 Plumdon Road for a male with a knife.", "respond to Gabby Lane for a male with a knife, wearing a dark jacket."];
+    for (guess, later, crew, asked) in [(true, 34, false, 1), (false, 34, false, 0), (true, 700, false, 0), (true, 34, true, 0)] {
+        let j = Arc::new(Helper { same: true, ..Default::default() });
+        let r = Radio::new(Some(j.clone()));
+        let at = |lat: f64| Some(Placement { lat, lon: -76.95, label: "Somewhere".into(), confidence: if guess { 0.4 } else { 0.9 }, radius_m: 20.0, ..Default::default() });
+        let words = |n: usize| if crew { format!("Charles {}, {}", 21 + n, FIGHT[n]) } else { FIGHT[n].to_string() };
+        let a = r.say_with(0, POLICE, 105, &words(0), |c| c.placement = at(38.96)).await.unwrap();
+        let b = r.say_with(later, POLICE, 105, &words(1), |c| c.placement = at(39.10)).await.unwrap();
+        assert_ne!(a, b);
+        r.cad.help(r.t0 + (later + 30) * 1000).await.unwrap();
+        assert_eq!(j.times("same"), asked, "guess {guess}, {later} s later, crews {crew}");
     }
 }
 

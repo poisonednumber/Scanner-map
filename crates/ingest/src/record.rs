@@ -27,6 +27,7 @@ pub(crate) fn to_call(r: &Value, kind: SourceKind, audio: Bytes, audio_mime: Str
         duration_ms,
         freq_hz: number(r.get("freq")).and_then(hz),
         signal: signal(r, duration_ms),
+        bit_errors: r.get("freqList").and_then(|f| bit_errors(f, "error_count", duration_ms)),
         emergency: flag("emergency"),
         // Voice Trunk Recorder Pro had the key for is ordinary audio.
         encrypted: flag("encrypted") && !flag("decrypted"),
@@ -48,13 +49,21 @@ fn signal(r: &Value, duration_ms: Option<i64>) -> Option<i64> {
 }
 /// `names`: what the bit errors and the spikes are called.
 pub(crate) fn from_errors(heard: &Value, names: [&str; 2], duration_ms: Option<i64>) -> Option<i64> {
-    const PIECE_MS: f64 = 20.0;
     const ERROR_COSTS: f64 = 5.0;
-    let heard = heard.as_array().filter(|l| l.iter().any(|f| f.get(names[0]).is_some()))?;
+    let [errors, spikes] = [per_piece(heard, names[0], names[0], duration_ms)?, per_piece(heard, names[1], names[0], duration_ms)?];
+    Some((100.0 - 100.0 * spikes - ERROR_COSTS * errors).clamp(0.0, 100.0).round() as i64)
+}
+/// Spikes are left out: not every recorder counts them.
+pub(crate) fn bit_errors(heard: &Value, name: &str, duration_ms: Option<i64>) -> Option<f64> {
+    per_piece(heard, name, name, duration_ms)
+}
+/// How many there were in each piece of voice. None when the recorder doesn't count, which it shows by leaving out `told_by`.
+fn per_piece(heard: &Value, name: &str, told_by: &str, duration_ms: Option<i64>) -> Option<f64> {
+    const PIECE_MS: f64 = 20.0;
+    let heard = heard.as_array().filter(|l| l.iter().any(|f| f.get(told_by).is_some()))?;
     let count = |k: &str| heard.iter().filter_map(|f| number(f.get(k))).sum::<f64>();
     let ms = duration_ms.map(|d| d as f64).or_else(|| Some(count("len") * 1000.0)).filter(|d| *d > 0.0)?;
-    let [errors, spikes] = names.map(count);
-    Some((100.0 - (100.0 * spikes + ERROR_COSTS * errors) * PIECE_MS / ms).clamp(0.0, 100.0).round() as i64)
+    Some(count(name) * PIECE_MS / ms)
 }
 
 fn source(s: &Value) -> Option<CallSource> {
@@ -101,6 +110,8 @@ mod tests {
         assert_eq!(of(json!({"freqList": [{"error_count": 100, "spike_count": 50}, {"error_count": 0, "spike_count": 50}]})), Some(79));
         assert_eq!(of(json!({"freqList": [{"error_count": 9000, "spike_count": 900}]})), Some(0));
         assert_eq!(from_errors(&json!([{"errorCount": 20, "spikeCount": 5, "len": 10}]), ["errorCount", "spikeCount"], None), Some(99));
+        assert_eq!(bit_errors(&json!([{"errorCount": 20, "spikeCount": 5, "len": 10}, {"errorCount": 30, "len": 10}]), "errorCount", None), Some(0.05));
+        assert_eq!(bit_errors(&json!([{"freq": 1, "len": 10}]), "errorCount", None), None, "unknown isn't perfect");
         assert_eq!((of(json!({})), of(json!({"freqList": [{"freq": 1}]}))), (None, None), "unknown isn't bad");
     }
 

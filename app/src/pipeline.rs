@@ -6,6 +6,7 @@
 use crate::{alerts::Alerts, store};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use futures_util::FutureExt;
 use sm_storage::examples::{Fix, Fixed};
 use sm_audio::Pcm;
 use sm_core::{Bus, Call, CallStatus, ConfigStore, Db, Event, Extraction, IncomingCall, Placement, Talkgroup, Transcript, config::NotifyChannel, db, now_ms};
@@ -25,6 +26,10 @@ const MOST_PARKED: usize = 64;
 const ORDER_WAIT: Duration = Duration::from_secs(25);
 const SPEECH_RETRY_S: [u64; 4] = [5, 20, 60, 180];
 const VOCABULARY: usize = 80;
+/// Another recorder's copy is used when it has this many fewer bit errors in each 20 ms of voice. Less isn't audible.
+const CLEARER_BY: f64 = 0.6;
+/// Calls whose bit errors are remembered. A second copy comes within seconds.
+const COMPARED: usize = 500;
 
 #[derive(Clone)]
 pub struct Pipeline(Arc<Inner>);
@@ -46,6 +51,9 @@ pub struct Inner {
     sources: Mutex<BTreeMap<String, SourceView>>,
     /// How often failed calls were taken up again.
     retried: Mutex<std::collections::HashMap<i64, u32>>,
+    /// Bit errors of the newest calls.
+    errors: Mutex<BTreeMap<i64, f64>>,
+    busy: Busy,
     /// Serializes "is it a duplicate?" with the insert that follows.
     intake: tokio::sync::Mutex<()>,
 }
@@ -84,7 +92,7 @@ impl Pipeline {
         let clips = sm_server::clip::Key::open(p.cfg.data_dir())?;
         Ok(Self(Arc::new(Inner {
             cfg: p.cfg, db: p.db, bus: p.bus, speech: p.speech, ai: p.ai, geo: p.geo, cad: p.cad, alerts, discord, clips,
-            slots: Semaphore::new(IN_WORK), parked: Semaphore::new(MOST_PARKED), line: Line::default(), sources: Mutex::default(), intake: Default::default(), retried: Mutex::default(),
+            slots: Semaphore::new(IN_WORK), parked: Semaphore::new(MOST_PARKED), line: Line::default(), sources: Mutex::default(), intake: Default::default(), retried: Mutex::default(), errors: Mutex::default(), busy: Busy::default(),
         })))
     }
 
@@ -132,15 +140,62 @@ impl Pipeline {
 
     fn start(&self, id: i64, mode: Mode) {
         let (me, place) = (self.clone(), self.line.join());
+        self.busy.begin(id);
         tokio::spawn(async move {
-            let Ok(slot) = me.slots.acquire().await else { return };
-            if let Err(e) = me.process(id, mode, &place, &mut Some(slot)).await {
-                tracing::error!("Call {id} failed: {e:#}");
-                if let Err(e) = me.finish_failed(id, mode, &e).await {
-                    tracing::error!("Couldn't record that: {e:#}");
-                }
+            me.work(id, mode, place).await;
+            if me.busy.end(id) {
+                me.read_again(id).await;
             }
         });
+    }
+    async fn work(&self, id: i64, mode: Mode, place: Ticket) {
+        let Ok(slot) = self.slots.acquire().await else { return };
+        if let Err(e) = caught(self.process(id, mode, &place, &mut Some(slot))).await {
+            tracing::error!("Call {id} failed: {e:#}");
+            if let Err(e) = self.finish_failed(id, mode, &e).await {
+                tracing::error!("Couldn't record that: {e:#}");
+            }
+        }
+    }
+    /// A clearer recording came after the words were written down.
+    async fn read_again(&self, id: i64) {
+        let by_hand = self.db.read_async(move |c| Ok(c.query_row("SELECT COALESCE(speech_engine,'')='manual' FROM calls WHERE id=?1", [id], |r| r.get::<_, bool>(0))?)).await;
+        // Deleted meanwhile, or somebody wrote the right words already.
+        if by_hand.unwrap_or(true) {
+            return;
+        }
+        if let Err(e) = Hub::redo(self, id, false).await {
+            tracing::warn!("Call {id} keeps the words of its first recording: {e:#}");
+        }
+    }
+    /// Uses this copy of a call we have when it came in clearer.
+    async fn compare(&self, id: i64, copy: IncomingCall, duration: i64) -> Result<()> {
+        let Some(errors) = copy.bit_errors.filter(|_| !copy.audio.is_empty() && !copy.encrypted) else { return Ok(()) };
+        let before = self.errors.lock().unwrap_or_else(|e| e.into_inner()).get(&id).copied();
+        if before.is_none_or(|b| b - errors < CLEARER_BY) {
+            return Ok(());
+        }
+        let (files, db) = (sm_storage::Store::of(&self.cfg, &self.db), self.db.clone());
+        let used = tokio::task::spawn_blocking(move || {
+            let _open = sm_server::moving::open_for_calls().context("a backup is being restored; try again in a moment")?;
+            store::use_clearer(&db, &files, id, &copy, duration)
+        }).await??;
+        if used {
+            tracing::debug!("Call {id} now has a clearer recording from another recorder: {errors:.1} instead of {:.1} bit errors", before.unwrap_or_default());
+            self.remember_errors(id, Some(errors));
+            if !self.busy.again(id) {
+                self.read_again(id).await;
+            }
+        }
+        Ok(())
+    }
+    fn remember_errors(&self, id: i64, errors: Option<f64>) {
+        let Some(errors) = errors else { return };
+        let mut all = self.errors.lock().unwrap_or_else(|e| e.into_inner());
+        all.insert(id, errors);
+        while all.len() > COMPARED {
+            all.pop_first();
+        }
     }
 
     async fn finish_failed(&self, id: i64, mode: Mode, e: &anyhow::Error) -> Result<()> {
@@ -169,17 +224,28 @@ impl Pipeline {
         }).await?;
         let _one = self.intake.lock().await;
         let (files, window) = (sm_storage::Store::of(&self.cfg, &self.db), cfg.ingest.dedupe_window_ms);
-        let stored = tokio::task::spawn_blocking({
+        let (call, stored) = tokio::task::spawn_blocking({
             let db = self.db.clone();
             move || {
                 // Held until the call is stored, so a restore can't copy the database in between.
                 let _open = sm_server::moving::open_for_calls().context("a backup is being restored; try again in a moment")?;
-                store::insert(&db, &files, &call, duration, window)
+                let stored = store::insert(&db, &files, &call, duration, window)?;
+                anyhow::Ok((call, stored))
             }
         }).await??;
-        let Some(call) = stored else { return Ok(Submitted::Duplicate) };
-        let id = call.id;
-        self.bus.send(Event::CallAdded(Box::new(call)));
+        let stored = match stored {
+            store::Stored::New(c) => c,
+            store::Stored::Known(id) => {
+                // The recorder did its part either way.
+                if let Err(e) = self.compare(id, call, duration).await {
+                    tracing::warn!("Couldn't use the clearer copy of call {id}: {e:#}");
+                }
+                return Ok(Submitted::Duplicate);
+            }
+        };
+        let id = stored.id;
+        self.remember_errors(id, call.bit_errors);
+        self.bus.send(Event::CallAdded(stored));
         self.start(id, Mode::New);
         Ok(Submitted::Stored(id))
     }
@@ -200,13 +266,19 @@ impl Pipeline {
     }
 
     async fn process<'a>(&'a self, id: i64, mode: Mode, place: &Ticket, slot: &mut Slot<'a>) -> Result<()> {
-        let Some((call, tg, audio)) = self.db.read_async(move |c| store::for_work(c, id)).await? else { return Ok(()) };
         let keep_text = matches!(mode, Mode::Redo { keep_text: true });
-        let text = if keep_text { call.transcript.clone() } else {
-            match self.listen(&call, &tg, audio, slot).await? {
-                Some(t) => t,
-                None => return self.set_status(id, CallStatus::Skipped).await.map(drop),
+        let (tg, text) = loop {
+            let Some((call, tg, audio)) = self.db.read_async(move |c| store::for_work(c, id)).await? else { return Ok(()) };
+            if keep_text {
+                break (tg, call.transcript);
             }
+            let heard = self.listen(&call, &tg, audio, slot).await?;
+            // A clearer copy that came meanwhile is listened to instead, before anything is made of the words.
+            if self.busy.take_again(id) {
+                continue;
+            }
+            let Some(text) = heard else { return self.set_status(id, CallStatus::Skipped).await.map(drop) };
+            break (tg, text);
         };
         let Some(call) = self.set_status(id, CallStatus::Analyzing).await? else { return Ok(()) };
         if text.is_empty() && call.tones.is_empty() && !call.emergency {
@@ -535,6 +607,45 @@ impl Hub for Pipeline {
     }
 }
 
+/// A mistake in the program costs one call, which then counts as failed instead of being worked on forever.
+async fn caught(work: impl Future<Output = Result<()>>) -> Result<()> {
+    std::panic::AssertUnwindSafe(work).catch_unwind().await.unwrap_or_else(|why| {
+        let why = why.downcast_ref::<String>().map(String::as_str).or_else(|| why.downcast_ref::<&str>().copied()).unwrap_or("no reason given");
+        anyhow::bail!("Scanner Map stumbled over this call, please report it: {why}")
+    })
+}
+
+// ---------------------------------------------------------------- busy
+
+/// Calls being worked on: by how many, and whether their recording was replaced since it was last read.
+#[derive(Default)]
+struct Busy(Mutex<std::collections::HashMap<i64, (u32, bool)>>);
+impl Busy {
+    fn all(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<i64, (u32, bool)>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn begin(&self, id: i64) {
+        self.all().entry(id).or_default().0 += 1;
+    }
+    /// Whether the call has to be read once more.
+    fn end(&self, id: i64) -> bool {
+        let mut all = self.all();
+        let Some(w) = all.get_mut(&id) else { return false };
+        w.0 = w.0.saturating_sub(1);
+        if w.0 > 0 {
+            return false;
+        }
+        all.remove(&id).is_some_and(|w| w.1)
+    }
+    /// The recording was replaced. False when nobody works on the call.
+    fn again(&self, id: i64) -> bool {
+        self.all().get_mut(&id).map(|w| w.1 = true).is_some()
+    }
+    fn take_again(&self, id: i64) -> bool {
+        self.all().get_mut(&id).is_some_and(|w| std::mem::take(&mut w.1))
+    }
+}
+
 // ---------------------------------------------------------------- order
 
 /// Calls stand in line in the order they came; whoever is done with the board, or gone, no longer holds the others up.
@@ -584,6 +695,28 @@ impl Drop for Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_recording_is_read_once_more_and_no_oftener() {
+        let busy = Busy::default();
+        assert!(!busy.again(1), "nobody works on it");
+        busy.begin(1);
+        assert!(busy.again(1) && busy.take_again(1) && !busy.take_again(1));
+        assert!(!busy.end(1), "it was read again already");
+        busy.begin(1);
+        busy.begin(1);
+        assert!(busy.again(1) && !busy.end(1) && busy.end(1), "the last one out takes care of it");
+        assert!(busy.all().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_mistake_in_the_program_fails_one_call_and_nothing_hangs() {
+        assert!(caught(async { Ok(()) }).await.is_ok());
+        assert_eq!(caught(async { anyhow::bail!("no words") }).await.unwrap_err().to_string(), "no words");
+        let words: Vec<u8> = vec![];
+        let why = caught(async { if words[4] == 0 { Ok(()) } else { anyhow::bail!("never") } }).await.unwrap_err().to_string();
+        assert!(why.starts_with("Scanner Map stumbled over this call") && why.contains("index is 4"), "{why}");
+    }
 
     #[tokio::test]
     async fn the_line_keeps_order_but_never_hangs() {

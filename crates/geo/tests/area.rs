@@ -284,4 +284,8 @@ async fn the_right_name_with_the_wrong_type_and_a_stretch_of_highway() {
     let between = LocationMention { text: "Interstate 270 between Route 121 and Route 109".into(), street: Some("Interstate 270".into()), cross_streets: vec!["Route 121".into(), "Route 109".into()], ..Default::default() };
     let p = geo.resolve(&query(between)).await.unwrap().unwrap();
     assert!((p.lat - 39.15).abs() < 0.002 && p.radius_m > 3000.0 && p.confidence > min, "{p:?}");
+    // Only one end was understood: somewhere along there, not at that exit.
+    let half = LocationMention { text: "Interstate 270 between Xylograph Plague and Route 109".into(), street: Some("Interstate 270".into()), cross_streets: vec!["Xylograph Plague".into(), "Route 109".into()], ..Default::default() };
+    let p = geo.resolve(&query(half)).await.unwrap().unwrap();
+    assert!(p.radius_m >= 1500.0 && p.confidence < 0.8 && p.reasons.iter().any(|r| r.contains("only one end")), "{p:?}");
 }

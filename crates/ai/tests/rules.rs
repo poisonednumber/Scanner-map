@@ -81,3 +81,21 @@ fn addresses_read_in_pieces() {
         assert_eq!(first(said), (number.into(), street.into(), cross.map(str::to_string).into_iter().collect::<Vec<_>>()), "{said}");
     }
 }
+
+/// Recordings start late and break off anywhere.
+#[test]
+fn a_call_that_breaks_off_anywhere_can_be_read() {
+    let calls: Vec<Value> = include_str!("data/calls.jsonl").lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let mut said: Vec<String> = calls.iter().map(|v| v["t"].as_str().unwrap().to_string()).collect();
+    for way in ["North", "South", "East", "West"] {
+        said.extend(["13690 {} at 1647.", "Copy, 300 cell 200 {} and Logan.", "4500 {} and", "At 200 {} at the park.", "125 West 200 {} and Center Street."].map(|s| s.replace("{}", way)));
+    }
+    for s in &said {
+        let words: Vec<&str> = s.split_whitespace().collect();
+        for n in 0..=words.len() {
+            for part in [&words[..n], &words[n..]] {
+                rules::extract(&ExtractRequest { transcript: part.join(" "), role: TalkgroupRole::Dispatch, ..Default::default() });
+            }
+        }
+    }
+}

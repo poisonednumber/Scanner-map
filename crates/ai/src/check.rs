@@ -15,6 +15,8 @@ struct Said {
     numbers: HashSet<String>,
     /// As said, without spaces: "7alpha1".
     channels: Vec<String>,
+    /// All but the named units are let go.
+    frees_others: bool,
 }
 
 fn tokens(s: &str) -> Vec<String> {
@@ -34,7 +36,7 @@ impl Said {
             }
             numbers.insert(list[i].trim_end_matches(|c: char| c.is_alphabetic()).to_string());
         }
-        Self { words: list.iter().cloned().collect(), list, numbers, channels: rules::channel_ranges(transcript).into_iter().map(|c| tokens(&transcript[c]).concat()).collect() }
+        Self { frees_others: rules::frees_others(transcript), words: list.iter().cloned().collect(), list, numbers, channels: rules::channel_ranges(transcript).into_iter().map(|c| tokens(&transcript[c]).concat()).collect() }
     }
 
     fn number(&self, n: &str) -> bool {
@@ -102,6 +104,14 @@ fn bare_unit(s: String) -> Option<String> {
     (!rest.is_empty()).then(|| rest.join(" "))
 }
 
+/// "On the highway between Hartford and Tillery Road": two exits of a road without its name, which may never meet each other.
+fn is_stretch(m: &LocationMention, said: &Said) -> bool {
+    let (Some(a), [b, ..]) = (&m.street, &m.cross_streets[..]) else { return false };
+    let is_in = |name: &str, part: &[String]| tokens(name).iter().filter(|w| kind_of(w).is_none()).all(|w| part.contains(w));
+    said.list.iter().enumerate().filter(|(i, w)| *w == "between" && said.list[i.saturating_sub(3)..*i].iter().any(|w| rules::FREEWAY.contains(&w.as_str())))
+        .any(|(i, _)| { let ends = &said.list[i..(i + 10).min(said.list.len())]; is_in(a, ends) && is_in(b, ends) })
+}
+
 fn location(v: &Value, said: &Said) -> Option<LocationMention> {
     let mut street = text(v, "street").map(|s| bare_street(&s).to_string()).filter(|s| said.name(s) && !is_talk(s)).map(|s| with_direction(s, said));
     let mut place = text(v, "place").filter(|s| said.name(s) && !is_talk(s));
@@ -122,6 +132,9 @@ fn location(v: &Value, said: &Said) -> Option<LocationMention> {
         m.house_number = None;
         m.street = (!m.cross_streets.is_empty()).then(|| m.cross_streets.remove(0));
     }
+    if m.house_number.is_none() && m.place.is_none() && is_stretch(&m, said) {
+        return None;
+    }
     let number = m.house_number.clone().map(|n| n + if m.is_block { " block of " } else { " " }).unwrap_or_default();
     m.text = match (&m.street, &m.place) {
         (Some(s), _) if m.cross_streets.is_empty() => format!("{number}{s}"),
@@ -139,7 +152,9 @@ fn units(v: &Value, said: &Said) -> Vec<UnitMention> {
         let name = rules::unit_names(&name).into_iter().next().unwrap_or(name);
         let has_number = name.bytes().any(|b| b.is_ascii_digit());
         let ok = has_number && is_unit(&name) && !is_channel(&name, said) && name.len() <= 40 && tokens(&name).iter().all(|w| said.words.contains(w) || said.words.contains(&format!("{w}s")) || said.number(w) || w.bytes().all(|b| b.is_ascii_digit()) && spelled(w, said));
-        let status = text(u, "status").and_then(|s| UnitStatus::parse(&s)).and_then(|s| if s == UnitStatus::EnRoute { on_the_way(said) } else { Some(s) });
+        let status = text(u, "status").and_then(|s| UnitStatus::parse(&s)).and_then(|s| if s == UnitStatus::EnRoute { on_the_way(said) } else { Some(s) })
+            // The ones named beside "all other units can return" are those who stay.
+            .filter(|s| *s != UnitStatus::Available || !said.frees_others);
         ok.then_some(UnitMention { name, status })
     }).collect()
 }
@@ -382,9 +397,33 @@ mod tests {
     }
 
     #[test]
+    fn two_exits_of_a_highway_are_no_corner() {
+        let corner = |t: &str| run(t, answer(json!([{ "street": "Hartford", "cross_streets": ["Tillery Ave"] }]), json!([]))).locations.len();
+        assert_eq!(corner("All units on the collision on the highway between Hartford and Tillery Ave, go in service."), 0);
+        assert_eq!(corner("Crash with injuries, Hartford and Tillery Ave, Engine 740."), 1);
+    }
+
+    #[test]
     fn spoken_numbers_count_as_said() {
         let e = run("Medic seven four one, chest pain, eighty six thirty Fenton.", answer(json!([{ "house_number": "8630", "street": "Fenton" }]), json!([{ "name": "Medic 741", "status": "dispatched" }])));
         assert_eq!((e.locations[0].house_number.as_deref(), e.units.len()), (Some("8630"), 1));
+    }
+
+    #[test]
+    fn who_is_named_beside_all_other_units_stays() {
+        let says = json!({ "calls": [{ "new_dispatch": false, "units": [{ "name": "Truck 843", "status": "available" }, { "name": "Battalion Chief 882", "status": "available" }] }] });
+        let of = |t: &str| run(t, says.clone()).units.iter().map(|u| u.status).collect::<Vec<_>>();
+        assert_eq!(of("Holding Truck 843 and Battalion Chief 882. All other units can return in service."), [None, None]);
+        assert_eq!(of("Truck 843 and Battalion Chief 882 returning in service."), [Some(UnitStatus::Available); 2]);
+    }
+
+    #[test]
+    fn a_stray_word_at_the_end_makes_no_shooting_of_a_wire() {
+        let says = json!({ "calls": [{ "new_dispatch": true, "type": "Shooting", "category": "weapon", "priority": "p1", "locations": [{ "house_number": "2603", "street": "Meadowlark Terrace" }], "units": [{ "name": "Engine 834", "status": "dispatched" }] }] });
+        let e = run("Local alarm, 2603, Meadowlark Terrace, for low-hanging wire, Box Area 3401, Engine 834, for shooting.", says.clone());
+        assert_eq!((e.incident_type.as_deref(), e.priority), (Some("Wires down"), Some(Priority::P3)));
+        let e = run("Ambulance local, 2603 Meadowlark Terrace, for a shooting, Box Area 3401, Engine 834.", says);
+        assert_eq!((e.incident_type.as_deref(), e.priority), (Some("Shooting"), Some(Priority::P1)));
     }
 
     #[test]

@@ -96,6 +96,8 @@ pub struct IncomingCall {
     pub freq_hz: Option<i64>,
     /// How much of the voice came through whole, 0 to 100. None when the recorder doesn't say.
     pub signal: Option<i64>,
+    /// Bit errors in each 20 ms of voice. Unlike `signal`, recorders count these alike, so two copies of one call can be compared.
+    pub bit_errors: Option<f64>,
     pub emergency: bool,
     pub encrypted: bool,
     pub patches: Vec<i64>,

@@ -1,6 +1,7 @@
 //! Turns spoken locations into points. Local street data answers almost everything in milliseconds and
 //! offline; online services fill gaps. See docs/ARCHITECTURE.md.
 
+mod aid;
 mod around;
 pub mod boxes;
 pub mod build;

@@ -127,6 +127,14 @@ async fn the_cross_street_beside_the_address_is_the_one_meant() {
 }
 
 #[tokio::test]
+async fn a_misheard_cross_street_across_the_county_says_nothing() {
+    let (_d, geo) = town();
+    let far = ask(&geo, "17202", "King Thornwyck Court", Some("Hazelbirm Lane"), vec![]).await.unwrap();
+    let none = ask(&geo, "17202", "King Thornwyck Court", None, vec![]).await.unwrap();
+    assert!(far.label.starts_with("17202 King Thornwick") && far.confidence > none.confidence * 0.9, "{far:?} {none:?}");
+}
+
+#[tokio::test]
 async fn a_word_that_is_no_town_does_not_undo_a_good_match() {
     let (_d, geo) = town();
     let at = |cross: Option<&str>| {

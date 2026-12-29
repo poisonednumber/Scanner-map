@@ -17,7 +17,7 @@ const DONE: &str = "-small.m4a";
 /// Between two calls put together.
 const GAP_MS: usize = 350;
 /// The old file stays this long, for a page that's playing it.
-const GRACE_MS: i64 = 10 * 60_000;
+pub(crate) const GRACE_MS: i64 = 10 * 60_000;
 const BATCH: i64 = 100;
 const RATES: [(u32, Bitrate); 8] = [(16, Bitrate::Kbps16), (24, Bitrate::Kbps24), (32, Bitrate::Kbps32), (40, Bitrate::Kbps40), (48, Bitrate::Kbps48), (64, Bitrate::Kbps64), (80, Bitrate::Kbps80), (96, Bitrate::Kbps96)];
 

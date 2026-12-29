@@ -229,6 +229,11 @@ impl Store {
         Ok(())
     }
 
+    /// For a recording that somebody may be reading at this moment: it goes in ten minutes.
+    pub fn delete_later(&self, rel: &str, place: &str) -> Result<()> {
+        self.gone.add(vec![gone::Gone { after: sm_core::now_ms() + compress::GRACE_MS, ..gone::Gone::now(rel, place) }])
+    }
+
     async fn in_folders(&self, folders: &[PathBuf], rel: &str) -> Result<Audio, Trouble> {
         let mut away = None;
         for f in folders {

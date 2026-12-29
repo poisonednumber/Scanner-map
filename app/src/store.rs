@@ -1,6 +1,6 @@
 //! What the pipeline writes to the database.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use sm_core::{Call, Extraction, IncomingCall, Placement, Talkgroup, Transcript, db, now_ms};
 use sm_geo::boxes::{self, Code};
@@ -31,14 +31,20 @@ pub fn tidy(mut c: IncomingCall, now: i64) -> Result<IncomingCall> {
     Ok(c)
 }
 
-/// Saves audio, then the call. None when it is stored already.
-pub fn insert(db: &db::Db, files: &Store, c: &IncomingCall, duration: i64, window: i64) -> Result<Option<Call>> {
+pub enum Stored {
+    New(Box<Call>),
+    /// Another recorder sent it before; this is that call.
+    Known(i64),
+}
+
+/// Saves audio, then the call, unless it is stored already.
+pub fn insert(db: &db::Db, files: &Store, c: &IncomingCall, duration: i64, window: i64) -> Result<Stored> {
     let system = db.write(|tx| {
         adopt(tx, c)?;
         db::system_id(tx, &c.system_key, &c.system_name, c.kind)
     })?;
-    if db.read(|conn| is_duplicate(conn, system, c, duration, window))? {
-        return Ok(None);
+    if let Some(id) = db.read(|conn| duplicate_of(conn, system, c, duration, window))? {
+        return Ok(Stored::Known(id));
     }
     let rel = if c.audio.is_empty() { None } else { Some(write_audio(files, system, c)?) };
     let (path, place) = rel.clone().unzip();
@@ -61,12 +67,34 @@ pub fn insert(db: &db::Db, files: &Store, c: &IncomingCall, duration: i64, windo
             radio.execute(params![system, s.radio_id, alias, c.started_at])?;
         }
         tx.execute("UPDATE systems SET last_call_at=MAX(COALESCE(last_call_at,0),?1) WHERE id=?2", params![c.started_at, system])?;
-        db::call(tx, id)
+        db::call(tx, id)?.context("the call is gone right after it was stored")
     });
     if let (Err(_), Some((rel, place))) = (&saved, &rel) {
         files.delete(rel, place)?;
     }
-    saved
+    Ok(Stored::New(Box::new(saved?)))
+}
+
+/// Puts another recorder's clearer copy in place of the recording of a call. The call keeps its number, time and radios.
+/// False when it stays as it was: a person corrected its text, it has no recording, or the new copy misses part of it.
+pub fn use_clearer(db: &db::Db, files: &Store, id: i64, c: &IncomingCall, duration: i64) -> Result<bool> {
+    let Some(system) = db.read(|conn| Ok(conn.query_row(
+        "SELECT system_id FROM calls WHERE id=?1 AND audio_path IS NOT NULL AND COALESCE(speech_engine,'') NOT IN ('manual','upstream') AND ?2*10>=duration_ms*9",
+        params![id, duration], |r| r.get(0)).optional()?))? else { return Ok(false) };
+    let (rel, place) = write_audio(files, system, c)?;
+    let was = db.write(|tx| {
+        let was: Option<(String, String)> = tx.query_row("SELECT audio_path,audio_place FROM calls WHERE id=?1 AND audio_path IS NOT NULL", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        if was.is_some() {
+            tx.execute("UPDATE calls SET audio_path=?1,audio_place=?2,audio_mime=?3,audio_bytes=?4,duration_ms=?5,signal=?6,freq_hz=?7,site=?8,kind=?9 WHERE id=?10",
+                params![rel, place, c.audio_mime, c.audio.len() as i64, duration, c.signal, c.freq_hz, c.site, c.kind.as_str(), id])?;
+        }
+        Ok(was)
+    });
+    match was {
+        Ok(Some((old, at))) => files.delete_later(&old, &at).map(|()| true),
+        Ok(None) => files.delete(&rel, place).map(|()| false),
+        Err(e) => files.delete(&rel, place).and(Err(e)),
+    }
 }
 
 /// Talkgroups are often imported before the first call, under whatever name the list had. When a new system shows up and
@@ -86,20 +114,20 @@ fn adopt(tx: &Connection, c: &IncomingCall) -> Result<()> {
 
 /// Two receivers hearing one transmission: same or patched talkgroup, and the two overlap in time.
 /// Overlap matters, because short separate calls can follow within a second of each other.
-fn is_duplicate(conn: &Connection, system: i64, c: &IncomingCall, duration: i64, window: i64) -> Result<bool> {
-    let mut q = conn.prepare_cached("SELECT tgid,started_at,duration_ms,patches FROM calls WHERE system_id=?1 AND started_at BETWEEN ?2 AND ?3")?;
-    let near = q.query_map(params![system, c.started_at - window, c.started_at + window], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)))?;
+fn duplicate_of(conn: &Connection, system: i64, c: &IncomingCall, duration: i64, window: i64) -> Result<Option<i64>> {
+    let mut q = conn.prepare_cached("SELECT tgid,started_at,duration_ms,patches,id FROM calls WHERE system_id=?1 AND started_at BETWEEN ?2 AND ?3")?;
+    let near = q.query_map(params![system, c.started_at - window, c.started_at + window], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?)))?;
     for row in near {
-        let (tgid, at, len, patches) = row?;
+        let (tgid, at, len, patches, id) = row?;
         let patched = || c.patches.contains(&tgid) || serde_json::from_str::<Vec<i64>>(&patches).is_ok_and(|p| p.contains(&c.tgid));
         let apart = (at - c.started_at).abs();
         let shorter = len.min(duration).max(300);
         let alike = (len - duration).abs() <= 1000.max(len.max(duration) / 4);
         if (tgid == c.tgid || patched()) && alike && apart < shorter {
-            return Ok(true);
+            return Ok(Some(id));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// (path, place)
@@ -224,6 +252,9 @@ mod tests {
         IncomingCall { kind: SourceKind::Demo, system_key: "s".into(), tgid, started_at: at, audio: Bytes::from_static(b"x"), audio_mime: "audio/wav".into(), ..Default::default() }
     }
 
+    fn new(s: Stored) -> Option<Call> {
+        match s { Stored::New(c) => Some(*c), Stored::Known(_) => None }
+    }
     fn files(dir: &tempfile::TempDir, db: &db::Db) -> Store {
         Store::of(&sm_core::ConfigStore::open(dir.path()).unwrap(), db)
     }
@@ -233,7 +264,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = db::Db::open(&dir.path().join("t.db")).unwrap();
         let t = now_ms();
-        let put = |c: IncomingCall, len: i64| insert(&db, &files(&dir, &db), &c, len, 2500).unwrap().is_some();
+        let put = |c: IncomingCall, len: i64| new(insert(&db, &files(&dir, &db), &c, len, 2500).unwrap()).is_some();
         assert!(put(call(1, t), 1000));
         assert!(put(call(1, t + 1500), 1000), "a short reply right after is another call");
         assert!(!put(call(1, t + 400), 1100), "a second site heard the same words");
@@ -245,6 +276,25 @@ mod tests {
     }
 
     #[test]
+    fn a_clearer_copy_takes_the_place_of_the_recording_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db::Db::open(&dir.path().join("t.db")).unwrap();
+        let (files, t) = (files(&dir, &db), now_ms());
+        let first = new(insert(&db, &files, &call(1, t), 2000, 2500).unwrap()).unwrap();
+        let copy = IncomingCall { signal: Some(99), audio: Bytes::from_static(b"clear"), kind: SourceKind::TrunkRecorder, ..call(1, t + 300) };
+        let Stored::Known(id) = insert(&db, &files, &copy, 2100, 2500).unwrap() else { panic!("it was heard before") };
+        assert_eq!(id, first.id);
+        assert!(!use_clearer(&db, &files, id, &copy, 1500).unwrap(), "part of the call is missing");
+        assert!(use_clearer(&db, &files, id, &copy, 2100).unwrap());
+        let now = db.read(|c| db::call(c, id)).unwrap().unwrap();
+        assert_eq!((now.started_at, now.signal, now.duration_ms), (t, Some(99), 2100));
+        let path: String = db.read(|c| Ok(c.query_row("SELECT audio_path FROM calls", [], |r| r.get(0))?)).unwrap();
+        assert_eq!(std::fs::read(dir.path().join("audio").join(path)).unwrap(), b"clear");
+        db.write(|tx| Ok(tx.execute("UPDATE calls SET speech_engine='manual'", [])?)).unwrap();
+        assert!(!use_clearer(&db, &files, id, &copy, 2100).unwrap(), "somebody corrected this text by hand");
+    }
+
+    #[test]
     fn a_list_imported_first_becomes_the_recorders_system() {
         let dir = tempfile::tempdir().unwrap();
         let db = db::Db::open(&dir.path().join("t.db")).unwrap();
@@ -252,10 +302,10 @@ mod tests {
             let s = db::system_id(tx, "RadioReference list", "", SourceKind::Other)?;
             Ok(tx.execute("INSERT INTO talkgroups(system_id,tgid,label,origin) VALUES(?1,1,'Fire 1','import')", [s])?)
         }).unwrap();
-        let c = insert(&db, &files(&dir, &db), &call(1, now_ms()), 1000, 0).unwrap().unwrap();
+        let c = new(insert(&db, &files(&dir, &db), &call(1, now_ms()), 1000, 0).unwrap()).unwrap();
         assert_eq!(c.tg_label, "Fire 1");
         let other = IncomingCall { system_key: "second".into(), ..call(1, now_ms()) };
-        assert_eq!(insert(&db, &files(&dir, &db), &other, 1000, 0).unwrap().unwrap().tg_label, "TG 1", "it has calls now, so it's taken");
+        assert_eq!(new(insert(&db, &files(&dir, &db), &other, 1000, 0).unwrap()).unwrap().tg_label, "TG 1", "it has calls now, so it's taken");
     }
 
     #[test]

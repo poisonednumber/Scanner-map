@@ -248,6 +248,9 @@ fn apply(b: &mut Board, f: &Facts, ex: &Extraction, verdict: Verdict, fresh: boo
         let known = match open { Some(id) if sent => b.listed(id, m.unit, f)?, _ => m.unit };
         b.report(&Meant { unit: known, ..m.clone() }, open.filter(|_| !roll_call), sent, f)?;
     }
+    if let Some(id) = open.filter(|_| f.rest_done && !sent) {
+        b.rest_is_done(id, f)?;
+    }
     b.positions(f)?;
     let Some(id) = open else { return Ok(id) };
     b.reported(id, f, &ex.milestones)?;

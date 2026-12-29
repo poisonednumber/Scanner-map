@@ -33,6 +33,19 @@ static ASKS_ANYWAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhold (
 static NOT_CLEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:search|primary|secondary|airway|room|floor|basement|attic|roof|roadway|road|lanes?|line|building|house|structure|area|patient|channel)(?:'?s| is| are| has been)? (?:all )?clear(?:ed)?|that'?s clear|that is clear|all clear|you'?re clear|are you clear|clear (?:to|on|for|copy|the (?:channel|air|frequency)|channel|and)|loud and clear|crystal clear|clear(?:ing)? (?:the )?(?:road|lane|lanes|building|house|floor)|is (?:the )?\w+ available|(?:any|next|closest|other) (?:unit |units )?available|who'?s available|available (?:units?|for|to))").expect("regex"));
 static NOT_THERE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:not|isn'?t|aren'?t|before|until|when|once|if|any units?|advise (?:when|on)|nobody|let me know (?:when|if)|who(?:'s| is)|how (?:long|far)|patient|suspect|subject|police|pd|caller|family|he|she|they|parties|p?d)(?: [\w']+){0,2}\s*$").expect("regex"));
 
+/// "All other units can return": said of those who aren't named.
+static OTHERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:other|remaining) (?:units?|companies|crews?|apparatus)|every(?:one|body) else|the (?:rest|remainder) of (?:the |your )?(?:units|companies|crews|box|assignment))(?: \w+){0,3}\s*$").expect("regex"));
+
+/// Whether the last words before a status are about the others.
+fn of_others(before: &str) -> bool {
+    OTHERS.is_match(before)
+}
+
+/// Whether somebody lets all but the named ones go: "All other units can return in service."
+pub fn frees_others(text: &str) -> bool {
+    TABLE.iter().filter(|(_, s)| *s == Available).any(|(re, _)| re.find_iter(text).any(|m| of_others(&text[..m.start()])))
+}
+
 /// "No transport", "refused transport". And a dispatch to a hospital names where the call is, not where the unit is.
 static NO_RIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no|non|without|refus(?:ed|es|ing|al(?: of)?)|declin(?:ed|es|ing)|den(?:ied|ies|ying)|negative)[ -]+(?:any |the )?$").expect("regex"));
 
@@ -55,7 +68,7 @@ fn statuses(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<Said> {
     let mut spans: Vec<(usize, usize)> = vec![];
     for (re, status) in TABLE.iter().chain(TELLING.iter().filter(|_| !is_dispatch)) {
         for m in re.find_iter(t.src) {
-            if spans.iter().any(|s| m.start() < s.1 && s.0 < m.end()) || *status == Available && blocked.iter().any(|b| m.start() < b.1 && b.0 < m.end()) || NOT_THERE.is_match(&t.src[..m.start()]) || only_a_number(t, found, m.start(), m.end()) {
+            if spans.iter().any(|s| m.start() < s.1 && s.0 < m.end()) || *status == Available && (blocked.iter().any(|b| m.start() < b.1 && b.0 < m.end()) || of_others(&t.src[..m.start()])) || NOT_THERE.is_match(&t.src[..m.start()]) || only_a_number(t, found, m.start(), m.end()) {
                 continue;
             }
             // Questions ask, they don't tell. "We need a transport unit" asks too.
@@ -132,7 +145,7 @@ pub fn assign(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<UnitMention> 
     units.into_iter().map(|u| u.0).collect()
 }
 
-static OVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:command (?:is )?terminat(?:ed|ing)|terminating command|cancel (?:all|the (?:call|assignment|box))|all units (?:can )?(?:clear|cancel|return|go in service)|(?:units|everyone) can clear|disregard (?:the|that) call|call is cancel+ed|scene is (?:clear|secure and clear)|incident (?:is )?(?:closed|terminated))\b").expect("regex"));
+static OVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:command,? (?:is )?terminat(?:ed|ing)|terminating command|cancel (?:all|the (?:call|assignment|box))|all units (?:can )?(?:clear|cancel|return|go in service)|(?:units|everyone) can clear|disregard (?:the|that) call|call is cancel+ed|scene is (?:clear|secure and clear)|incident (?:is )?(?:closed|terminated))\b").expect("regex"));
 static CONTROLLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:fire(?:'s| is)? (?:is )?(?:under control|knocked(?: down)?|out\b|extinguished)|under control|knock(?:ed)? ?down|bulk of (?:the )?fire|water on the fire|fire'?s out|code 4|code four|everything'?s? (?:is )?(?:secure|under control)|scene (?:is )?secure|one (?:in custody|detained)|in custody|(?:there(?:'?s| is| are) )?no (?:ems|medics?|medical|ambulance|fire department)(?: (?:is |are )?(?:needed|required|necessary)))\b").expect("regex"));
 
 /// "Cancel all units except Engine 74", "can you advise if the scene is clear?" and "scene is clear, EMS can come in" end nothing.
@@ -212,6 +225,7 @@ mod tests {
         assert_eq!(incident("fire is under control"), Some(IncidentStatus::UnderControl));
         assert_eq!(incident("fire is not under control"), None);
         assert_eq!(incident("command terminated, all units can clear"), Some(IncidentStatus::Closed));
+        assert_eq!(incident("Command, Terminated. All other units can return in service."), Some(IncidentStatus::Closed));
         assert_eq!(incident("engine 74 on scene"), None);
         for said in ["Cancel all units except Engine 74.", "Can you advise if the scene is clear?", "Charles 34, scene is clear, EMS can come in."] {
             assert_eq!(incident(said), None, "{said}");
