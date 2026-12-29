@@ -303,6 +303,18 @@ async fn a_missing_intent_or_server_is_explained() {
 }
 
 #[tokio::test]
+async fn the_only_server_neednt_be_entered() {
+    let w = world(|d| { d.guild_id = String::new(); d.commands = true; }).await;
+    w.mock.rules.lock().unwrap().two_guilds = true;
+    assert!(w.bot.info().await.unwrap()["problems"].to_string().contains("Enter the server ID"));
+    assert!(w.cfg.get().notify.discord.guild_id.is_empty());
+    w.mock.rules.lock().unwrap().two_guilds = false;
+    let info = w.bot.info().await.unwrap();
+    assert!(info["ok"] == true && w.cfg.get().notify.discord.guild_id == mock::GUILD, "{info}");
+    w.connected().await;
+}
+
+#[tokio::test]
 async fn only_the_old_bots_channels_are_deleted() {
     let w = world(|d| d.enabled = false).await;
     for (id, kind, name, topic, parent) in [
@@ -312,6 +324,7 @@ async fn only_the_old_bots_channels_are_deleted() {
     ] {
         w.mock.channel(json!({ "id": id, "type": kind, "name": name, "topic": topic, "parent_id": parent }));
     }
+    assert_eq!(w.bot.info().await.unwrap()["groups"], json!(["Fire", "Mixed", "Empty already"]));
     let old: Vec<String> = w.bot.info().await.unwrap()["old"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
     assert_eq!(old, ["220001", "220002", "220006", "220005"]);
     // Whatever is asked for, a channel that isn't the old bot's stays.
@@ -319,6 +332,26 @@ async fn only_the_old_bots_channels_are_deleted() {
     assert_eq!(w.bot.remove_old(&ask, |_, _| ()).await.unwrap(), 3);
     let left: Vec<String> = w.mock.channels.lock().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_string()).collect();
     assert_eq!(left, ["Mixed", "Empty already", "general", "new", "kept"]);
+}
+
+#[tokio::test]
+async fn chosen_channels_are_deleted_and_the_rest_stay() {
+    let w = world(|d| { d.talkgroup_channels = true; d.summary_channel = true; }).await;
+    for (id, kind, name, topic, parent) in [
+        ("210001", 4, "Old", "", None), ("210002", 4, "Mixed", "", None),
+        ("220001", 0, "no-such", "Transcriptions for no such", Some("210001")), ("220002", 0, "left", "Gone [sm:tg:77:1]", Some("210002")),
+        ("220003", 0, "general", "", Some("210002")), ("220004", 0, "summary", "The last hour [sm:summary]", None),
+    ] {
+        w.mock.channel(json!({ "id": id, "type": kind, "name": name, "topic": topic, "parent_id": parent }));
+    }
+    let seen = w.bot.channels_overview().await.unwrap();
+    let stale: Vec<(&str, Option<&str>)> = seen.channels.iter().filter(|c| c.for_calls && c.id.starts_with("22")).map(|c| (c.name.as_str(), c.stale)).collect();
+    assert_eq!((seen.limit, stale), (500, vec![("no-such", Some("unknown")), ("left", Some("gone"))]));
+    let ask: Vec<String> = ["210001", "210002", "220001", "220002", "220004", "999999"].map(String::from).into();
+    assert_eq!(w.bot.delete_channels(&ask, |_, _| ()).await.unwrap(), (3, 0));
+    let left = |id: &str| w.mock.channels.lock().unwrap().iter().any(|c| c["id"] == id);
+    assert!(!left("210001") && !left("220001") && !left("220002"));
+    assert!(left("210002") && left("220003") && left("220004"), "still in use, or not chosen");
 }
 
 #[tokio::test]

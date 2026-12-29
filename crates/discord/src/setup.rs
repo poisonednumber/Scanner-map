@@ -119,20 +119,35 @@ impl Discord {
         Ok(old.len())
     }
     pub(crate) async fn delete_channel(&self, d: &config::Discord, id: &str) -> Result<()> {
+        Ok(self.delete_now(d, id).await?)
+    }
+    pub(crate) async fn delete_now(&self, d: &config::Discord, id: &str) -> Result<(), Fail> {
         match self.quick(d, Method::DELETE, format!("/channels/{id}"), &Value::Null, Duration::from_secs(60)).await {
             Ok(_) | Err(Fail::Gone) => Ok(()),
-            Err(e) => Err(e.into()),
+            Err(e) => Err(e),
         }
+    }
+
+    /// The server the bot is in, when there's no doubt which.
+    async fn only_server(&self, d: &config::Discord) -> Option<String> {
+        let all = self.0.rest.get(&d.bot_token, "/users/@me/guilds").await.ok()?;
+        let [one] = all.as_array()?.as_slice() else { return None };
+        one["id"].as_str().filter(|id| is_id(id)).map(Into::into)
     }
 
     /// For the settings page: what can be chosen, and what's wrong.
     pub async fn info(&self) -> Result<Value> {
-        let d = self.0.cfg.get().notify.discord.clone();
-        let mut v = json!({ "ok": false, "bot": null, "guild": null, "inviteUrl": null, "channels": [], "roles": [], "voice": null, "problems": [], "old": [] });
+        let mut d = self.0.cfg.get().notify.discord.clone();
+        let mut v = json!({ "ok": false, "bot": null, "guild": null, "inviteUrl": null, "channels": [], "roles": [], "voice": null, "problems": [], "old": [], "groups": [] });
         if d.bot_token.is_empty() {
             v["message"] = "Enter the bot token first.".into();
             v["problems"] = json!(["Enter the bot token first."]);
             return Ok(v);
+        }
+        if d.guild_id.is_empty() && let Some(only) = self.only_server(&d).await {
+            // Versions 1 and 2 never asked for it either.
+            self.0.cfg.update(|c| if c.notify.discord.bot_token == d.bot_token && c.notify.discord.guild_id.is_empty() { c.notify.discord.guild_id.clone_from(&only) })?;
+            d.guild_id = only;
         }
         let mut wrong: Vec<String> = if d.enabled { locked(&self.0.problems).values().cloned().collect() } else { vec![] };
         match look(&self.0.rest, &d).await {
@@ -141,7 +156,7 @@ impl Discord {
                 v["inviteUrl"] = invite(&d, &app).into();
                 v["bot"] = bot.into();
                 match seen {
-                    Err(_) if !is_id(&d.guild_id) => wrong.push("Enter the server ID.".into()),
+                    _ if !is_id(&d.guild_id) => wrong.push("Enter the server ID.".into()),
                     Err(Fail::Gone | Fail::Forbidden(..)) => wrong.push("The bot isn't in that server yet. Use the invite link.".into()),
                     Err(e) => wrong.push(e.to_string()),
                     Ok(s) => {
@@ -149,6 +164,9 @@ impl Discord {
                         v["guild"] = s.rooms.names().1.into();
                         let mut channels = s.rooms.channels();
                         v["old"] = all_made_before(&channels).iter().map(|c| json!({ "id": c.id, "name": c.name })).collect();
+                        let mut groups: Vec<_> = channels.iter().filter(|c| c.kind == CATEGORY).collect();
+                        groups.sort_by_key(|c| (c.position, c.id.parse::<u64>().unwrap_or(0)));
+                        v["groups"] = groups.iter().map(|c| c.name.as_str()).collect();
                         channels.retain(|c| Self::takes_messages(c.kind) || c.kind == crate::rooms::VOICE);
                         channels.sort_by_key(|c| c.name.to_lowercase());
                         v["channels"] = channels.iter().map(|c| json!({ "id": c.id, "name": c.name, "kind": if c.kind == crate::rooms::VOICE { "voice" } else { "text" } })).collect();

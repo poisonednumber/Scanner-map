@@ -51,6 +51,8 @@ pub struct Rules {
     pub once: VecDeque<(String, String, u16, Value)>,
     pub down: bool,
     pub no_guild: bool,
+    /// It's in another server as well.
+    pub two_guilds: bool,
     pub rights: u64,
     pub hidden: Vec<String>,
 }
@@ -264,6 +266,7 @@ fn route(m: &Mock, method: &str, path: &str, body: &Value, files: usize) -> (u16
     match (method, parts.as_slice()) {
         ("GET", ["gateway", "bot"]) => (200, json!({ "url": format!("{}/gw", m.url.lock().unwrap().replace("http", "ws")), "session_start_limit": { "remaining": 900, "reset_after": 1000 } })),
         ("GET", ["users", "@me"]) => (200, json!({ "id": ME, "username": "scanner" })),
+        ("GET", ["users", "@me", "guilds"]) => (200, if m.rules.lock().unwrap().two_guilds { json!([{ "id": GUILD }, { "id": "999999" }]) } else { json!([{ "id": GUILD }]) }),
         ("GET", ["oauth2", "applications", "@me"]) => (200, json!({ "id": APP })),
         ("GET", ["guilds", GUILD, ..]) if m.rules.lock().unwrap().no_guild => gone,
         ("GET", ["guilds", GUILD]) => (200, m.guild()),

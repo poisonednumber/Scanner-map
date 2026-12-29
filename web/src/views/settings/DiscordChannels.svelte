@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, post } from '../../lib/api'
   import Field from '../../components/Field.svelte'
+  import GroupPick from '../../components/GroupPick.svelte'
   import TgPick from '../../components/TgPick.svelte'
   import Toggle from '../../components/Toggle.svelte'
   import { settings } from '../../lib/config.svelte'
@@ -10,6 +11,7 @@
   import type { ChannelPlan, Talkgroup } from '../../lib/types'
   import { ui } from '../../lib/ui.svelte'
   import { serviceList, services } from '../../lib/vocab'
+  let { groups }: { groups: string[] | null } = $props()
   // Which talkgroups get a Discord channel, and how those channels are kept in order.
   const d = $derived(settings.draft!.notify.discord), o = $derived(d.organize)
   let areas = $state.raw<string[]>([])
@@ -44,6 +46,7 @@
   <Field label="Channel names" hint="Used for new channels. Press Organize now to rename the ones you have."><select class="input" bind:value={o.names}><option value="label">Short name, such as fire-disp</option><option value="name">Full name, such as fire-dispatch-north</option><option value="number">Number first, such as 4005-fire-disp</option></select></Field>
   <Toggle label="Service symbol in front of the name" hint="🚒 🚓 🚑" bind:checked={o.icons} />
   <Field label="Order of channels" hint={o.order === 'off' ? '' : "Checked every hour. Channels you made yourself keep their place. With county and service groups, each county's groups are kept together."}><select class="input" bind:value={o.order}><option value="off">Leave it to me</option><option value="service">By service: police, fire, EMS</option><option value="name">By name</option><option value="number">By talkgroup number</option><option value="dispatch">Dispatch first, then by name</option></select></Field>
+  <GroupPick label="Groups to keep at the top" hint="Tick them, then use the arrows for their order. Checked every hour." value={o.pinned} change={(v) => (o.pinned = v)} {groups} />
   <Field label="Put quiet channels aside" hint="They wait in a group called Quiet channels and come back with their next call."><select class="input" bind:value={o.quietDays}><option value={0}>Never</option><option value={3}>After 3 days without a call</option><option value={7}>After a week</option><option value={14}>After 2 weeks</option><option value={30}>After a month</option>{#if ![0, 3, 7, 14, 30].includes(o.quietDays)}<option value={o.quietDays}>After {o.quietDays} days</option>{/if}</select></Field>
 
   <div class="row wrap"><button type="button" class="btn" disabled={settings.dirty || looking || working} onclick={look}>{looking ? 'Looking…' : 'Organize now'}</button><span class="small dim">{settings.dirty ? 'Save your changes first.' : 'Shows what would change. Nothing happens until you say so.'}</span></div>

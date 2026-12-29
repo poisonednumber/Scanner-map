@@ -103,6 +103,10 @@ pub trait Hub: Send + Sync {
     fn group_discord_by(&self, by: &str) -> anyhow::Result<()>;
     /// Starts deleting these channels of the old bot. Progress comes as the job "discord".
     async fn remove_old_channels(&self, ids: Vec<String>) -> anyhow::Result<usize>;
+    /// Every channel of the Discord server, and which of them the bot has no use for.
+    async fn discord_channels(&self) -> anyhow::Result<serde_json::Value>;
+    /// Deletes these. Says how many went and how many stayed. Progress comes as the job "discord".
+    async fn delete_discord_channels(&self, ids: Vec<String>) -> anyhow::Result<(usize, usize)>;
     fn rules_changed(&self);
     /// Brings over a Scanner Map 1.x or 2.0 folder; says what came along.
     async fn import_v2(&self, folder: &std::path::Path) -> anyhow::Result<String>;

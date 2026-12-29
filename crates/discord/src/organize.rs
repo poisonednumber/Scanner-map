@@ -66,6 +66,18 @@ fn reordered(mut now: Vec<(Channel, Option<Rank>)>) -> Option<Vec<(String, i64)>
     (!is_right).then(|| wanted.iter().zip(0..).map(|(id, n)| (id.to_string(), n)).collect())
 }
 
+/// The same for the categories, with the pinned ones on top. The others stay in the order they'd have without that.
+fn categories_reordered(now: Vec<(Channel, Option<Rank>)>, pinned: &[String]) -> Option<Vec<(String, i64)>> {
+    let mut all: Vec<Channel> = now.iter().map(|(c, _)| c.clone()).collect();
+    let sorted = reordered(now);
+    let place = |c: &Channel| sorted.as_ref().and_then(|s| s.iter().find(|(id, _)| *id == c.id)).map_or(c.position, |p| p.1);
+    all.sort_by_key(|c| (place(c), c.id.parse::<u64>().unwrap_or(0)));
+    let before: Vec<String> = all.iter().map(|c| c.id.clone()).collect();
+    all.sort_by_key(|c| pinned.iter().position(|p| !p.trim().is_empty() && is_named(&c.name, p.trim())).unwrap_or(usize::MAX));
+    let is_right = sorted.is_none() && all.iter().zip(&before).all(|(c, id)| c.id == *id);
+    (!is_right).then(|| all.into_iter().zip(0..).map(|(c, n)| (c.id, n)).collect())
+}
+
 impl Discord {
     /// Whether this call's talkgroup gets a channel.
     pub(crate) fn has_channel(&self, d: &config::Discord, system: i64, tgid: i64) -> bool {
@@ -78,7 +90,7 @@ impl Discord {
 
     /// The hourly round. Nothing happens until somebody answered whether old channels move.
     pub async fn tidy(&self) {
-        let Some(d) = self.settings().filter(|d| d.talkgroup_channels && (d.organize.quiet_days > 0 || d.organize.order != "off")) else { return };
+        let Some(d) = self.settings().filter(|d| d.talkgroup_channels && (d.organize.quiet_days > 0 || d.organize.order != "off" || !d.organize.pinned.is_empty())) else { return };
         let _one = self.0.organizing.lock().await;
         if self.waiting().is_some() {
             return;
@@ -223,14 +235,15 @@ impl Discord {
 
     /// For each category that isn't in order: its name, and its channels with their new places. Somebody's own channels in it keep theirs.
     async fn orders(&self, d: &config::Discord) -> Result<Vec<(String, Vec<(String, i64)>)>, Fail> {
-        if d.organize.order == "off" {
+        let is_sorted = d.organize.order != "off";
+        if !is_sorted && d.organize.pinned.is_empty() {
             return Ok(vec![]);
         }
         let mut groups: BTreeMap<String, Vec<(Channel, Option<Rank>)>> = BTreeMap::new();
         let mut places: BTreeMap<String, Rank> = BTreeMap::new();
         let all = self.0.rooms.channels();
         for c in &all {
-            let Some(parent) = c.parent.clone().filter(|_| c.kind != VOICE) else { continue };
+            let Some(parent) = c.parent.clone().filter(|_| is_sorted && c.kind != VOICE) else { continue };
             let mut rank = None;
             if let Some((system, tgid)) = talkgroup_of(c) {
                 let (tg, system_name) = self.talkgroup(system, tgid).await?;
@@ -242,7 +255,7 @@ impl Discord {
             groups.entry(parent).or_default().push((c.clone(), rank));
         }
         let categories = all.iter().filter(|c| c.kind == CATEGORY).map(|c| (c.clone(), places.remove(&c.id))).collect();
-        let mut orders: Vec<_> = reordered(categories).map(|o| ("the groups themselves".to_string(), o)).into_iter().collect();
+        let mut orders: Vec<_> = categories_reordered(categories, &d.organize.pinned).map(|o| ("the groups themselves".to_string(), o)).into_iter().collect();
         for (parent, now) in groups {
             let name = self.0.rooms.channel(&parent).map(|p| p.name).unwrap_or_default();
             orders.extend(reordered(now).map(|o| (name, o)));
@@ -270,5 +283,17 @@ mod tests {
         let order: Vec<String> = reordered(now()).unwrap().into_iter().map(|(id, _)| id).collect();
         assert_eq!(order, ["2", "9", "1", "3"]);
         assert_eq!(reordered(vec![at("1", 0, Some("a")), at("9", 1, None), at("2", 5, Some("b"))]), None);
+    }
+
+    #[test]
+    fn pinned_groups_come_first_and_the_rest_stay_as_they_were() {
+        let at = |id: &str, name: &str, position: i64, rank: Option<&str>| (Channel { id: id.into(), name: name.into(), position, ..Default::default() }, rank.map(|r| (0, 0, r.to_string())));
+        let now = |ranks: [Option<&str>; 2]| vec![at("1", "Fire", 0, ranks[0]), at("2", "Admin", 1, None), at("3", "EMS", 2, ranks[1]), at("4", "information", 3, None), at("5", "Admin 2", 4, None)];
+        let ids = |o: Option<Vec<(String, i64)>>| o.map(|o| o.into_iter().map(|(id, _)| id).collect::<Vec<_>>().join(""));
+        let pinned = ["Admin".to_string(), " Information ".into(), "Gone".into()];
+        assert_eq!(ids(categories_reordered(now([None, None]), &pinned)).as_deref(), Some("25413"));
+        assert_eq!(ids(categories_reordered(now([Some("b"), Some("a")]), &pinned)).as_deref(), Some("25431"), "sorted ones too");
+        assert_eq!(ids(categories_reordered(now([None, None]), &[])), None);
+        assert_eq!(ids(categories_reordered(now([None, None]), &["Fire".into(), "".into()])), None, "there already");
     }
 }

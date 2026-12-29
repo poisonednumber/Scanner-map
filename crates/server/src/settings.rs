@@ -24,6 +24,8 @@ pub(crate) fn routes() -> Router<App> {
         .route("/api/test/discord", post(test_discord))
         .route("/api/discord/info", get(discord_info))
         .route("/api/discord/remove-old", post(remove_old_channels))
+        .route("/api/discord/channels", get(all_channels))
+        .route("/api/discord/delete-channels", post(delete_channels))
         .route("/api/discord/group-by", post(group_channels))
         .route("/api/discord/organize", get(plan_channels).post(organize_channels))
         .route("/api/test/notify", post(test_notify))
@@ -188,6 +190,18 @@ async fn remove_old_channels(State(app): S, _: Admin, Json(o): Json<ChannelIds>)
         match app.hub.remove_old_channels(o.ids).await {
             Ok(n) => tracing::info!("{n} channels of the old Discord bot deleted"),
             Err(e) => tracing::warn!("Deleting old Discord channels stopped: {e:#}"),
+        }
+    });
+    Ok(Json(json!({})))
+}
+async fn all_channels(State(app): S, _: Admin) -> ApiResult<Value> {
+    app.hub.discord_channels().await.map(Json).map_err(|e| ApiError::bad(format!("{e:#}")))
+}
+async fn delete_channels(State(app): S, _: Admin, Json(o): Json<ChannelIds>) -> ApiResult<Value> {
+    tokio::spawn(async move {
+        match app.hub.delete_discord_channels(o.ids).await {
+            Ok((n, stayed)) => tracing::info!("{n} Discord channels deleted, {stayed} couldn't be"),
+            Err(e) => tracing::warn!("Deleting Discord channels stopped: {e:#}"),
         }
     });
     Ok(Json(json!({})))

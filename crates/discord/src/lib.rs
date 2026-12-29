@@ -4,6 +4,7 @@
 
 mod answers;
 mod buttons;
+mod clean;
 mod commands;
 mod digest;
 mod feeds;

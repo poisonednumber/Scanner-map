@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import DiscordChannels from './DiscordChannels.svelte'
+  import DiscordClean from './DiscordClean.svelte'
   import DiscordFeeds from './DiscordFeeds.svelte'
   import Field from '../../components/Field.svelte'
   import Test from '../../components/Test.svelte'
@@ -16,7 +17,7 @@
   const d = $derived(settings.draft!.notify.discord)
   const links = $derived(d.audio === 'link' || d.audio === 'both'), site = $derived(settings.draft!.web.publicUrl)
   let info = $state.raw<DiscordInfo | null>(null), error = $state(''), busy = $state(false)
-  async function load() { busy = true; try { info = await api<DiscordInfo>('/discord/info'); error = '' } catch (e) { error = message(e) } busy = false }
+  async function load() { busy = true; try { info = await api<DiscordInfo>('/discord/info'); error = ''; if (!d.guildId && info.guild) await settings.sync() } catch (e) { error = message(e) } busy = false }
   onMount(() => { void load() })
   async function connect() { if ((await ui.attempt(async () => { await settings.save(); return true }, 'Saved')) !== undefined) await load() }
   const old = $derived(info?.old ?? [])
@@ -44,7 +45,7 @@
   <Section title="Connection" now={connection} bind:open={isConnecting}>
     <ol class="small"><li>Open <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord's developer page</a>, make a new application, and copy the token shown under Bot.</li><li>Paste it here and save.</li><li>Use the invite button that appears to add the bot to your server.</li></ol>
     <Field label="Bot token"><input class="input" type="password" autocomplete="off" bind:value={d.botToken} /></Field>
-    <Field label="Server ID" hint="Turn on developer mode in Discord, right-click your server, then Copy Server ID."><input class="input" inputmode="numeric" bind:value={d.guildId} /></Field>
+    <Field label="Server ID" hint="Found by itself when the bot is in one server only. Otherwise turn on developer mode in Discord, right-click your server, then Copy Server ID."><input class="input" inputmode="numeric" bind:value={d.guildId} /></Field>
     <div class="row wrap">{#if settings.dirty}<button class="btn primary" disabled={settings.saving || busy} onclick={connect}>Save and connect</button>{:else}<button class="btn" disabled={busy} onclick={load}>{busy ? 'Asking Discord…' : 'Check again'}</button>{/if}<Test what="discord" body={() => $state.snapshot(d)} /></div>
     {#if error}<p class="notice bad" role="alert">{error}</p>
     {:else if info?.ok}<div class="notice good"><p>Connected as <strong>{info.bot}</strong>{info.guild ? ` in ${info.guild}` : ''}.</p>{#if info.voice}<p class="small">In the voice channel {info.voice.channel}, {plural(info.voice.listening, 'person', 'people')} listening.</p>{/if}</div>
@@ -65,12 +66,13 @@
     </Section>
     <Section title="Talkgroup channels" now={channels}>
       <Toggle label="A channel for every talkgroup" hint="Posts every call. Busy systems make a lot of messages." bind:checked={d.talkgroupChannels} />
-      {#if d.talkgroupChannels}<DiscordChannels />{/if}
+      {#if d.talkgroupChannels}<DiscordChannels groups={info?.guild ? (info.groups ?? null) : null} />{/if}
     </Section>
-    <Section title="How messages look" now={d.messageStyle === 'compact' ? 'Compact' : 'Each talker apart'}>
+    <Section title="Clean up channels" now="Find and delete the ones you no longer need"><DiscordClean /></Section>
+    <Section title="How messages look" now={d.messageStyle === 'compact' ? 'Compact' : d.messageStyle === 'detailed' ? 'Detailed' : 'Each talker apart'}>
       <Field label="Audio of posted calls" hint={links && !site ? 'Links need the public address of your website, under Website. Until then the file is posted.' : links ? 'Anyone who has a link can play that clip, without an account. Nothing else opens with it.' : ''}><select class="input" bind:value={d.audio}><option value="link">A link to play it</option><option value="file">The audio file</option><option value="both">Both</option><option value="off">Neither</option></select></Field>
       <Toggle label="Add a small map picture" bind:checked={d.mapImages} />
-      <Field label="Posted calls"><select class="input" bind:value={d.messageStyle}><option value="spaced">Each talker apart, with room between</option><option value="compact">Compact, a line for each talker</option></select></Field>
+      <Field label="Posted calls"><select class="input" bind:value={d.messageStyle}><option value="spaced">Each talker apart, with room between</option><option value="detailed">Detailed, with the type of call, tones and alert words</option><option value="compact">Compact, a line for each talker</option></select></Field>
       {#if d.messageStyle !== 'compact'}<Toggle label="Time and length for each talker" bind:checked={d.showTimes} />{/if}
       <Field label="Signal quality" hint="How much of the voice came through whole. Shown when your recorder tells it."><select class="input" bind:value={d.signalNote}><option value="poor">Only when it's weak or poor</option><option value="always">Always</option><option value="off">Never</option></select></Field>
       {#if d.commands}<Toggle label="Ask AI button under posted calls" bind:checked={d.askButton} />{/if}
