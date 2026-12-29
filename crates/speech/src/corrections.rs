@@ -1,6 +1,6 @@
 //! "heard => correct" rules.
 //!
-//! `{n}` stands for a number and is carried over, a leading `^` ties a rule to
+//! `{n}` stands for a number ("81", "5-4") and is carried over, a leading `^` ties a rule to
 //! the start of a sentence, and `# ...` after a space is a note. Rules match whole words in any case;
 //! where several fit, the longest wins, and replaced text isn't matched again.
 
@@ -30,7 +30,8 @@ struct Rule {
     correct: String,
 }
 
-fn parse(line: &str) -> Option<Rule> {
+/// `loose` also takes hyphens between words and in numbers, as speech engines write both. Our own rules say exactly what they mean.
+fn parse(line: &str, loose: bool) -> Option<Rule> {
     let line = line.split(" #").next().unwrap_or(line);
     let (heard, correct) = line.split_once("=>")?;
     let (heard, correct) = (heard.trim(), correct.trim());
@@ -38,11 +39,11 @@ fn parse(line: &str) -> Option<Rule> {
     if heard.is_empty() || heard.len() > 200 {
         return None;
     }
-    let words: Vec<String> = heard.split_whitespace().map(|w| w.split("{n}").map(regex::escape).collect::<Vec<_>>().join(r"(\d+)")).collect();
+    let words: Vec<String> = heard.split_whitespace().map(|w| w.split("{n}").map(regex::escape).collect::<Vec<_>>().join(if loose { r"(\d+(?:-\d+)*)" } else { r"(\d+)" })).collect();
     let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '{' || c == '}');
     let edge = |on: bool| if on { r"\b" } else { "" };
     let start = if at_start { r"(?:^|[.!?]\s+)" } else { "" };
-    let pattern = format!("{start}(?P<all>{}{}{})", edge(is_word(heard.chars().next())), words.join(r",?\s+"), edge(is_word(heard.chars().last())));
+    let pattern = format!("{start}(?P<all>{}{}{})", edge(is_word(heard.chars().next())), words.join(if loose { r"(?:,?\s+|-)" } else { r",?\s+" }), edge(is_word(heard.chars().last())));
     Some(Rule { pattern: RegexBuilder::new(&pattern).case_insensitive(true).size_limit(1 << 20).build().ok()?, correct: correct.into() })
 }
 
@@ -59,7 +60,7 @@ fn parsed(rules: &[String]) -> Arc<Vec<Rule>> {
         return made.clone();
     }
     // The person's own come first, so they win over ours.
-    let made = Arc::new(rules.iter().map(String::as_str).chain(EVERYWHERE.iter().copied()).filter_map(parse).collect::<Vec<_>>());
+    let made = Arc::new(rules.iter().filter_map(|r| parse(r, true)).chain(EVERYWHERE.iter().filter_map(|r| parse(r, false))).collect::<Vec<_>>());
     *last = Some((rules.to_vec(), made.clone()));
     made
 }
@@ -120,6 +121,7 @@ mod tests {
     fn whole_words_numbers_and_sentence_starts() {
         assert_eq!(fix("Reedy Drive, not Reedyville.", &["reedy => Reedie"]), "Reedie Drive, not Reedyville.");
         assert_eq!(fix("Medics 40 and medics 7", &["medics {n} => Medic {n}  # one crew"]), "Medic 40 and Medic 7");
+        assert_eq!(fix("Psalm 5-4, Cypress-Wood", &["Psalm {n} => Sam {n}", "cypress wood => Cypresswood"]), "Sam 5-4, Cypresswood");
         assert_eq!(fix("e716 to a 7", &["E{n} => Engine {n}"]), "Engine 716 to a 7");
         assert_eq!(fix("Pain for 5. Pain for 6, pain for 7", &["^pain for => Paint Fork"]), "Paint Fork 5. Paint Fork 6, pain for 7");
         assert_eq!(fix("In route. Unit in route", &[]), "En route. Unit en route");
