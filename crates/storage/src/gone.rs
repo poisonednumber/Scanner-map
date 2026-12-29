@@ -36,7 +36,9 @@ impl List {
         let items = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self { file, items: Mutex::new(items) }
     }
-    pub(crate) fn add(&self, more: Vec<Gone>) -> Result<()> {
+    /// Everything that gets deleted passes here, so this is where borrowed recordings are left out.
+    pub(crate) fn add(&self, mut more: Vec<Gone>) -> Result<()> {
+        more.retain(|g| g.place != crate::BORROWED);
         if more.is_empty() {
             return Ok(());
         }

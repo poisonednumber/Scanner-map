@@ -67,7 +67,7 @@ fn write_to(cfg: &ConfigStore, db: &Db, parts: Parts, tmp: &Path, copy: &Path, t
     prune(copy, parts)?;
     let c = open_read_only(copy)?;
     // What lies in S3 stays there; the new computer reaches it as well.
-    let audio: Vec<(String, String)> = if parts.audio { c.prepare("SELECT audio_path,audio_place FROM calls WHERE audio_path IS NOT NULL AND audio_place<>'remote'")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()? } else { vec![] };
+    let audio: Vec<(String, String)> = if parts.audio { c.prepare("SELECT audio_path,audio_place FROM calls WHERE audio_path IS NOT NULL AND audio_place NOT IN ('remote','borrowed')")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()? } else { vec![] };
     let calls = c.query_row("SELECT COUNT(*) FROM calls", [], |r| r.get(0))?;
     drop(c);
     let data = cfg.data_dir();

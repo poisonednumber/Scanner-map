@@ -51,6 +51,9 @@ impl Store {
             let mut remote = Amount::default();
             for row in c.prepare_cached(&format!("SELECT COALESCE(place,'local'),SUM(bytes),COUNT(*) FROM {ALL} GROUP BY 1"))?.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))? {
                 let (place, bytes, files) = row?;
+                if place == crate::BORROWED {
+                    continue;
+                }
                 let add = |a: &Amount| Amount { bytes: a.bytes + bytes, files: a.files + files, free_bytes: None };
                 if place != "remote" { u.local = add(&u.local) }
                 if matches!(place.as_str(), "remote" | "both") { remote = add(&remote) }

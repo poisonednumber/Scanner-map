@@ -82,7 +82,7 @@ impl Store {
         Ok(more)
     }
     fn live_bytes(&self) -> Result<i64> {
-        self.db.read(|c| Ok(c.query_row("SELECT COALESCE(SUM(audio_bytes),0) FROM calls WHERE audio_path IS NOT NULL", [], |r| r.get(0))?))
+        self.db.read(|c| Ok(c.query_row("SELECT COALESCE(SUM(audio_bytes),0) FROM calls WHERE audio_path IS NOT NULL AND audio_place<>'borrowed'", [], |r| r.get(0))?))
     }
 
     /// A batch of the oldest, no more than this many bytes; audio of incidents only when there's nothing else.
@@ -104,7 +104,7 @@ impl Store {
     fn drop_audio(&self, filter: &str, args: &[Value], enough: i64) -> Result<(usize, i64)> {
         self.db.write(|tx| {
             let mut list: Vec<(i64, String, String, i64)> = tx.prepare(&format!("SELECT c.id,c.audio_path,c.audio_place,COALESCE(c.audio_bytes,0) FROM calls c LEFT JOIN talkgroups t ON t.system_id=c.system_id AND t.tgid=c.tgid
-                WHERE c.audio_path IS NOT NULL AND c.starred=0 AND NOT c.{BUSY} AND {filter} ORDER BY c.started_at LIMIT {BATCH}"))?
+                WHERE c.audio_path IS NOT NULL AND c.audio_place<>'borrowed' AND c.starred=0 AND NOT c.{BUSY} AND {filter} ORDER BY c.started_at LIMIT {BATCH}"))?
                 .query_map(params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
             let mut freed = 0;
             list.retain(|(.., n)| { let take = freed < enough; if take { freed += n; } take });
@@ -171,7 +171,7 @@ impl Store {
         for which in ["IS NULL", "IS NOT NULL"] {
             let mut last = (0, 0);
             while need > 0 {
-                let list: Vec<(i64, i64, String, String)> = self.db.read(|c| Ok(c.prepare_cached(&format!("SELECT id,started_at,audio_path,audio_place FROM calls WHERE audio_path IS NOT NULL AND audio_place<>'remote' AND starred=0
+                let list: Vec<(i64, i64, String, String)> = self.db.read(|c| Ok(c.prepare_cached(&format!("SELECT id,started_at,audio_path,audio_place FROM calls WHERE audio_path IS NOT NULL AND audio_place NOT IN ('remote','borrowed') AND starred=0
                     AND NOT {BUSY} AND incident_id {which} AND (started_at,id)>(?1,?2) ORDER BY started_at,id LIMIT {BATCH}"))?.query_map([last.0, last.1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?))?;
                 let Some(end) = list.last() else { break };
                 last = (end.1, end.0);

@@ -30,7 +30,7 @@ pub mod update;
 mod upload;
 mod users;
 
-pub use auth::{hash_key, hash_password};
+pub use auth::{hash_from_v2, hash_key, hash_password};
 pub use error::{ApiError, ApiResult};
 pub use state::{App, AppInner, Hub, LogLine, LogStore, QueueStats, SourceView, Submitted};
 

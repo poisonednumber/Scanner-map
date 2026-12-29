@@ -45,6 +45,18 @@ pub async fn at(http: &reqwest::Client, lat: f64, lon: f64) -> Result<Vec<County
     Ok(found.into_iter().map(|o| o.county).collect())
 }
 
+/// Counties by name, "Harris County", in a state, "TX". Those the Census doesn't know are left out.
+pub async fn named(http: &reqwest::Client, state: &str, names: &[String]) -> Result<Vec<County>> {
+    let code = (0..STATES.len() / 4).map(|i| &STATES[i * 4..i * 4 + 4]).find(|s| s[2..].eq_ignore_ascii_case(state.trim())).map(|s| &s[..2]).with_context(|| format!("'{state}' isn't a state"))?;
+    let list: Vec<String> = names.iter().map(|n| n.trim()).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_alphabetic() || " .'-".contains(c))).map(|n| format!("'{}'", n.to_uppercase().replace('\'', "''"))).collect();
+    anyhow::ensure!(!list.is_empty(), "no county is named");
+    let found = query(http, &[("where", format!("STATE='{code}' AND UPPER(NAME) IN ({})", list.join(","))), ("maxAllowableOffset", "0.0005".into())]).await?;
+    let place = |c: &County| names.iter().position(|n| n.trim().eq_ignore_ascii_case(&c.name));
+    let mut found: Vec<County> = found.into_iter().map(|o| o.county).collect();
+    found.sort_by_key(place);
+    Ok(found)
+}
+
 pub async fn outline(http: &reqwest::Client, fips: &str) -> Result<Outline> {
     anyhow::ensure!(fips.len() == 5 && fips.bytes().all(|b| b.is_ascii_digit()), "'{fips}' isn't a county code");
     query(http, &[("where", format!("GEOID='{fips}'")), ("maxAllowableOffset", "0.0003".into())]).await?.pop().with_context(|| format!("the Census has no county {fips}"))

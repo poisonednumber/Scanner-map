@@ -21,6 +21,11 @@ pub fn unit_of_alias(alias: &str, prefixes: &[(String, String)]) -> Option<Strin
     names::from_alias(alias, prefixes).map(|(_, name)| name)
 }
 
+/// The row of a unit named in an older Scanner Map, made when there is none. None when the name isn't a unit's.
+pub fn unit_row(tx: &rusqlite::Transaction, system: i64, name: &str, service: Service) -> Result<Option<i64>> {
+    names::unit(name).map(|named| facts::unit_id(tx, system, &named, name, service)).transpose()
+}
+
 use anyhow::Result;
 use board::{Board, News, is_working};
 use facts::{Facts, Meant};

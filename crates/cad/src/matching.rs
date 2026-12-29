@@ -64,6 +64,9 @@ pub struct Memory {
     /// An incident that is probably the same event, and those a person said are not.
     pub same: Option<i64>,
     pub not_same: Vec<i64>,
+    /// Its number in an older Scanner Map, so bringing that over again doesn't double it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v2: Option<i64>,
 }
 
 impl Memory {

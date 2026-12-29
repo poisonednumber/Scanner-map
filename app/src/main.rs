@@ -14,6 +14,7 @@ mod sources;
 mod store;
 mod upkeep;
 mod v2;
+mod v2_board;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
