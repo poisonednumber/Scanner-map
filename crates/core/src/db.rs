@@ -219,18 +219,68 @@ pub fn talkgroup(conn: &Connection, system_id: i64, tgid: i64) -> Result<Option<
 
 /// The system's id, created on first sight.
 pub fn system_id(conn: &Connection, key: &str, name: &str, kind: SourceKind) -> Result<i64> {
-    let key = key.trim().to_lowercase();
-    if let Some(id) = conn.query_row("SELECT id FROM systems WHERE key=?1", [&key], |r| r.get(0)).optional()? {
+    if let Some(id) = known_system(conn, key)? {
         return Ok(id);
     }
+    let key = key.trim().to_lowercase();
     let name = if name.trim().is_empty() { key.as_str() } else { name.trim() };
     conn.execute("INSERT INTO systems(key,name,kind) VALUES(?1,?2,?3)", params![key, name, kind.as_str()])?;
     Ok(conn.last_insert_rowid())
 }
 
+/// The system with this key. One program sends "North Com" where another, or a list, has "northcom", so without an exact
+/// match the one that only differs in spaces and dashes is meant, when there is just one.
+pub fn known_system(conn: &Connection, key: &str) -> Result<Option<i64>> {
+    let key = key.trim().to_lowercase();
+    if let Some(id) = conn.prepare_cached("SELECT id FROM systems WHERE key=?1")?.query_row([&key], |r| r.get(0)).optional()? {
+        return Ok(Some(id));
+    }
+    let wanted = joined(&key);
+    let all = conn.prepare_cached("SELECT id,key FROM systems")?.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let alike: Vec<i64> = all.into_iter().filter(|(_, k)| !wanted.is_empty() && joined(k) == wanted).map(|(id, _)| id).collect();
+    Ok(if let [id] = alike[..] { Some(id) } else { None })
+}
+/// Without spaces, dashes and the like, except between numbers: "site 1-1" isn't "site 11".
+fn joined(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    let mut gap = false;
+    for c in key.chars() {
+        if c.is_whitespace() || matches!(c, '-' | '_' | '.') {
+            gap = true;
+            continue;
+        }
+        if gap && c.is_numeric() && out.chars().next_back().is_some_and(char::is_numeric) {
+            out.push(' ');
+        }
+        gap = false;
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_system_is_known_however_its_name_is_spaced() {
+        let (_d, db) = db();
+        db.write(|tx| {
+            let id = |key: &str| system_id(tx, key, "", SourceKind::Demo);
+            let north = id("northcom")?;
+            assert_eq!((id("North Com")?, id("north-com")?), (north, north));
+            let one = id("Site 1-1")?;
+            assert_eq!(id("site 1 1")?, one);
+            assert_ne!(id("site 11")?, one, "another number");
+            assert_ne!(id("txwarn")?, id("txwarn2")?);
+            // Where both exist already, each keeps its own, and a third spelling isn't guessed.
+            tx.execute("INSERT INTO systems(key,name) VALUES('north com','North Com')", [])?;
+            assert_ne!(id("north com")?, id("northcom")?);
+            assert_eq!(known_system(tx, "north_com")?, None);
+            assert_eq!((known_system(tx, "")?, known_system(tx, " - ")?), (None, None));
+            Ok(())
+        }).unwrap();
+    }
 
     fn db() -> (tempfile::TempDir, Db) {
         let dir = tempfile::tempdir().unwrap();
