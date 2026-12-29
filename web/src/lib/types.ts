@@ -98,7 +98,7 @@ export interface DiscordConfig {
   commands: boolean; incidentThreads: boolean; audio: string; mapImages: boolean; voice: boolean; managerRoles: string[]; feeds: DiscordFeed[]
   messageStyle: string; showTimes: boolean; signalNote: string; askButton: boolean; summaryStyle: string; summaryStories: number
 }
-export interface ChannelRules { pick: string; areas: string[]; services: string[]; talkgroups: string[]; names: string; icons: boolean; order: string; quietDays: number }
+export interface ChannelRules { pick: string; areas: string[]; services: string[]; talkgroups: string[]; names: string; icons: boolean; order: string; pinned: string[]; quietDays: number }
 export interface ChannelPlan { changes: { id: string; name: string; rename: string | null; from: string | null; to: string | null }[]; reorder: string[]; remove: string[] }
 export interface DiscordInfo { ok: boolean; message?: string; bot: string | null; guild: string | null; inviteUrl: string | null; channels: { id: string; name: string; kind: 'text' | 'voice' }[]; roles: { id: string; name: string }[]; voice: { channel: string; listening: number } | null; old?: { id: string; name: string }[] }
 export interface Areas { areas: { name: string; kind: string; rings: [number, number][][] }[]; talkgroups: Record<string, number> }

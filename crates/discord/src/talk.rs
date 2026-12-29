@@ -6,7 +6,7 @@ use crate::text::{cut, escape, plain, slug, stamp};
 use crate::Discord;
 use bytes::Bytes;
 use serde_json::{Value, json};
-use sm_core::{Call, Priority, config};
+use sm_core::{Call, Priority, Tone, config};
 
 /// Radio silence longer than this ends a conversation.
 const PAUSE_MS: i64 = 15_000;
@@ -37,6 +37,12 @@ pub struct Said {
     turns: Vec<Turn>,
     place: Option<String>,
     incident: Option<i64>,
+    /// For the detailed look.
+    system: String,
+    spot: (f64, f64),
+    kind: Option<String>,
+    tones: Vec<String>,
+    keywords: Vec<String>,
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Turn {
@@ -51,11 +57,71 @@ impl Said {
         Self {
             call: c.id, group: (c.system_id, c.tgid), label: plain(&c.tg_label, 60), start: c.started_at, end: c.started_at + c.duration_ms.max(0), audio: c.has_audio, priority: c.priority,
             emergency: c.emergency, signal: c.signal, turns: turns(c), place: c.placement.as_ref().map(|p| p.label.clone()).filter(|l| !l.is_empty()), incident: c.incident_id,
+            system: plain(&c.system_name, 80), spot: c.placement.as_ref().map(|p| (p.lat, p.lon)).unwrap_or_default(),
+            kind: c.incident_type.as_deref().map(str::trim).filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("other")).map(|t| escape(&cut(t, 80))),
+            tones: c.tones.iter().take(4).map(tone).collect(), keywords: c.keywords.iter().filter(|k| !k.trim().is_empty()).take(8).map(|k| escape(&cut(k.trim(), 60))).collect(),
         }
     }
-    fn letters(&self) -> usize {
-        self.turns.iter().map(|t| t.who.chars().count() + t.text.chars().count() + HEAD_LETTERS).sum::<usize>() + self.place.as_ref().map_or(0, |p| p.chars().count() + 90) + self.label.chars().count()
+    /// Two links instead of one, and the words said again.
+    fn detail_letters(&self) -> usize {
+        let words = |l: &[String]| l.iter().map(|w| w.chars().count() + 10).sum::<usize>();
+        self.place.as_ref().map_or(0, |_| 110) + self.kind.as_ref().map_or(0, |k| k.chars().count() + 8) + words(&self.tones) + 2 * words(&self.keywords)
     }
+    fn letters(&self) -> usize {
+        self.turns.iter().map(|t| t.who.chars().count() + t.text.chars().count() + HEAD_LETTERS).sum::<usize>() + self.place.as_ref().map_or(0, |p| p.chars().count() + 90) + self.label.chars().count() + self.detail_letters()
+    }
+}
+
+/// "Station 16", "Two-tone 812 Hz + 1516 Hz".
+fn tone(t: &Tone) -> String {
+    let kind = match t.kind.as_str() { "two_tone" => "Two-tone", "hi_low" => "Warble", "pulsed" => "Pulsed tone", "long" => "Long tone", "dtmf" => "Touch tones", _ => "Tone" };
+    let label = t.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
+    label.map_or_else(|| format!("{kind} {}", t.freqs_hz.iter().take(4).map(|f| format!("{f:.0} Hz")).collect::<Vec<_>>().join(" + ")).trim_end().to_string(), |l| escape(&cut(l, 60)))
+}
+
+/// Alert words in bold, whole ones only. Both are escaped already.
+fn bold(text: &str, words: &[String]) -> String {
+    let low = text.to_ascii_lowercase();
+    let ends = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let mut found: Vec<(usize, usize)> = words.iter().flat_map(|w| {
+        let w = w.to_ascii_lowercase();
+        low.match_indices(&w).map(|(at, m)| (at, at + m.len())).filter(|(a, b)| ends(low[..*a].chars().next_back()) && ends(low[*b..].chars().next())).collect::<Vec<_>>()
+    }).collect();
+    // The longest wins where they overlap, as in "fire" and "structure fire".
+    found.sort_by_key(|(a, b)| (*a, std::cmp::Reverse(*b)));
+    let (mut out, mut at) = (String::with_capacity(text.len() + 16), 0);
+    for (a, b) in found {
+        if a >= at {
+            out.push_str(&text[at..a]);
+            out.push_str(&format!("**{}**", &text[a..b]));
+            at = b;
+        }
+    }
+    out + &text[at..]
+}
+
+/// What the detailed look adds under a call: where and what, then why it stands out.
+fn details(s: &Said, new_place: bool, can: &Can) -> Option<String> {
+    let mut what: Vec<String> = vec![];
+    if let Some(p) = s.place.as_deref().filter(|_| new_place) {
+        what.push(format!("📍 [{}](https://www.google.com/maps/search/?api=1&query={:.6},{:.6})", escape(&cut(p, 100)), s.spot.0, s.spot.1));
+        what.extend(can.link("calls", s.call).map(|l| format!("[🗺️ Map]({l})")));
+    }
+    what.extend(s.kind.as_ref().map(|k| format!("🏷️ {k}")));
+    let mut why: Vec<String> = vec![];
+    if !s.tones.is_empty() {
+        why.push(format!("🔔 {}", s.tones.join(", ")));
+    }
+    if !s.keywords.is_empty() {
+        why.push(format!("🔑 {}", s.keywords.join(", ")));
+    }
+    let lines: Vec<String> = [what, why].iter().filter(|l| !l.is_empty()).map(|l| l.join(" · ")).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+/// The most telling thing in any of these calls.
+fn telling(said: &[&Said]) -> u32 {
+    let any = |f: fn(&Said) -> bool| said.iter().any(|s| f(s));
+    if any(|s| s.emergency) { 0xDC2626 } else if any(|s| !s.tones.is_empty()) { 0xF97316 } else if any(|s| !s.keywords.is_empty()) { 0xEAB308 } else if any(|s| s.place.is_some()) { 0x3B82F6 } else { 0x22C55E }
 }
 
 fn turns(c: &Call) -> Vec<Turn> {
@@ -135,7 +201,7 @@ fn lines(said: &[&Said], several: bool, can: &Can) -> String {
 /// Each talker apart: who, when, how long and a link to hear it, then the words.
 fn blocks(said: &[&Said], several: bool, can: &Can, clip: Clip) -> String {
     #[derive(Default)]
-    struct Block<'a> { group: Option<&'a str>, who: &'a str, alarm: bool, at: i64, ms: i64, calls: Vec<i64>, signal: Option<i64>, text: String, place: Option<String> }
+    struct Block<'a> { group: Option<&'a str>, who: &'a str, alarm: bool, at: i64, ms: i64, calls: Vec<i64>, signal: Option<i64>, text: String, under: Option<String> }
     let mut all: Vec<Block> = vec![];
     let (mut group, mut place) = (None, None);
     for s in said {
@@ -145,22 +211,25 @@ fn blocks(said: &[&Said], several: bool, can: &Can, clip: Clip) -> String {
             let first = n == 0;
             let alarm = s.emergency && first;
             let calls = if first && s.audio { vec![s.call] } else { vec![] };
+            let text = if can.detailed { bold(&t.text, &s.keywords) } else { t.text.clone() };
             match all.last_mut() {
-                Some(b) if !t.who.is_empty() && b.who == t.who && !alarm && b.place.is_none() && !(new && first) => {
+                Some(b) if !t.who.is_empty() && b.who == t.who && !alarm && b.under.is_none() && !(new && first) => {
                     b.text.push(' ');
-                    b.text.push_str(&t.text);
+                    b.text.push_str(&text);
                     b.ms += t.ms;
                     b.calls.extend(calls);
                     b.signal = [b.signal, s.signal].into_iter().flatten().min();
                 }
-                _ => all.push(Block { group: (new && first).then_some(s.label.as_str()), who: &t.who, alarm, at: t.at, ms: t.ms, calls, signal: s.signal, text: t.text.clone(), place: None }),
+                _ => all.push(Block { group: (new && first).then_some(s.label.as_str()), who: &t.who, alarm, at: t.at, ms: t.ms, calls, signal: s.signal, text, under: None }),
             }
         }
-        if s.place.is_some() && s.place != place {
+        let new_place = s.place.is_some() && s.place != place;
+        if new_place {
             place.clone_from(&s.place);
-            if let Some(b) = all.last_mut() {
-                b.place = s.place.as_deref().map(|p| spot(p, s.call, can));
-            }
+        }
+        let under = if can.detailed { details(s, new_place, can) } else { s.place.as_deref().filter(|_| new_place).map(|p| spot(p, s.call, can)) };
+        if let Some(b) = all.last_mut().filter(|_| under.is_some()) {
+            b.under = under;
         }
     }
     let show = |b: &Block| {
@@ -170,7 +239,7 @@ fn blocks(said: &[&Said], several: bool, can: &Can, clip: Clip) -> String {
         let hear = if b.calls.is_empty() { None } else { clip(&b.calls).map(|l| format!("[▶️ Audio]({l})")) };
         let head: Vec<String> = [who, time, long, hear, can.signal.note(b.signal)].into_iter().flatten().collect();
         let head = format!("{}{}", if b.alarm { "🚨 " } else { "" }, head.join(" · "));
-        let parts = [b.group.map(|g| format!("-# {}", escape(g))), (!head.is_empty()).then_some(head), Some(format!("> {}", b.text)), b.place.clone()];
+        let parts = [b.group.map(|g| format!("-# {}", escape(g))), (!head.is_empty()).then_some(head), Some(format!("> {}", b.text)), b.under.clone()];
         parts.into_iter().flatten().collect::<Vec<_>>().join("\n")
     };
     all.iter().map(show).collect::<Vec<_>>().join("\n\n")
@@ -192,11 +261,13 @@ pub fn card(said: &[Said], can: &Can, clip: Clip) -> Value {
     let several = groups.len() > 1;
     let text = if can.spaced { blocks(&said, several, can, clip) } else { lines(&said, several, can) };
     let ms: i64 = said.iter().map(|s| s.end - s.start).sum();
+    let system = if can.detailed && !several && !first.system.is_empty() { format!("{} · ", first.system) } else { String::new() };
+    let color = if can.detailed { telling(&said) } else { look::color(said.iter().filter_map(|s| s.priority).min_by_key(|p| p.as_str())) };
     let count = if said.len() == 1 { String::new() } else { format!("{} calls · ", said.len()) };
     json!({
         "title": cut(&groups.iter().map(|g| escape(&g.label)).collect::<Vec<_>>().join(" + "), 250), "url": can.link("calls", first.call),
-        "description": cut(&text, 4090), "color": look::color(said.iter().filter_map(|s| s.priority).min_by_key(|p| p.as_str())),
-        "footer": { "text": format!("{count}{} s", (ms + 500) / 1000) }, "timestamp": sm_core::clock::utc(first.start, "%Y-%m-%dT%H:%M:%SZ"),
+        "description": cut(&text, 4090), "color": color,
+        "footer": { "text": format!("{system}{count}{} s", (ms + 500) / 1000) }, "timestamp": sm_core::clock::utc(first.start, "%Y-%m-%dT%H:%M:%SZ"),
     })
 }
 
@@ -284,7 +355,7 @@ mod tests {
         assert!(b.contains("play:1,2,3,4") && b.contains("where:3") && b.contains("https://x.test/clip"), "{b}");
     }
 
-    const SPACED: Can = Can { site: String::new(), buttons: false, voice: false, ask: false, fix: false, spaced: true, times: true, signal: Tell::Poor, full: true, stories: 6 };
+    const SPACED: Can = Can { site: String::new(), buttons: false, voice: false, ask: false, fix: false, spaced: true, detailed: false, times: true, signal: Tell::Poor, full: true, stories: 6 };
     fn hear(calls: &[i64]) -> Option<String> {
         Some(format!("https://x.test/clip/{}", calls.iter().map(i64::to_string).collect::<Vec<_>>().join("-")))
     }
@@ -300,6 +371,49 @@ mod tests {
         assert_eq!(plain["description"], "**E5** · 📶 98%\n> On scene.");
         let compact = card(&said[2..3], &Can { signal: Tell::Poor, ..Default::default() }, &hear);
         assert_eq!(compact["description"], "**Dispatch** · 📶 weak signal (80%)**:** Copy.\n📍 12 Main St");
+    }
+
+    fn detailed(site: &str) -> Can {
+        Can { detailed: true, site: site.into(), ..SPACED }
+    }
+    fn page(freqs: &[f32], label: Option<&str>) -> Tone {
+        Tone { kind: "two_tone".into(), freqs_hz: freqs.into(), start_ms: 0, end_ms: 900, label: label.map(Into::into) }
+    }
+
+    #[test]
+    fn the_detailed_look_says_where_what_and_why() {
+        let can = detailed("https://x.test");
+        let c = Call {
+            system_name: "County".into(), incident_type: Some("Shots fired".into()), keywords: vec!["shots fired".into(), "fire".into()], tones: vec![page(&[812.4, 1516.0], None), page(&[600.0], Some("Station 16"))],
+            placement: Some(Placement { label: "123 Main St".into(), lat: 30.1, lon: -95.5, ..Default::default() }), ..call(1, 100, "4D21", "Shots fired, 123 Main. No fires; Fire is coming.")
+        };
+        let one = card(&[Said::of(&c)], &can, &hear);
+        assert_eq!(one["description"], "**4D21** · <t:100:T> · 4s · [▶️ Audio](https://x.test/clip/1)\n> **Shots fired**, 123 Main. No fires; **Fire** is coming.\n📍 [123 Main St](https://www.google.com/maps/search/?api=1&query=30.100000,-95.500000) · [🗺️ Map](https://x.test/calls/1) · 🏷️ Shots fired\n🔔 Two-tone 812 Hz + 1516 Hz, Station 16 · 🔑 shots fired, fire");
+        assert_eq!((&one["color"], &one["footer"]["text"]), (&json!(0xF97316), &json!("County · 4 s")));
+        // Nothing to add, nothing added; the same address isn't told twice.
+        let again = Call { incident_type: Some("Other".into()), keywords: vec![], tones: vec![], ..Call { id: 2, started_at: 105_000, ..c.clone() } };
+        let two = card(&[Said::of(&c), Said::of(&again)], &can, &|_| None);
+        assert!(two["description"].as_str().unwrap().ends_with("\n\n**4D21** · <t:105:T> · 4s\n> Shots fired, 123 Main. No fires; Fire is coming."), "{two}");
+        assert_eq!(card(&[Said::of(&call(3, 100, "E5", "Copy."))], &can, &|_| None)["color"], 0x22C55E);
+        assert!(!card(&[Said::of(&c)], &SPACED, &|_| None).to_string().contains("🔑"), "the other looks stay as they were");
+        let nasty = Call { keywords: vec!["@everyone [a](http://b)".into(), "é".into()], incident_type: Some("<@&300001>".into()), ..call(4, 100, "E5", "@everyone [a](http://b) café é") };
+        let said = card(&[Said::of(&nasty)], &can, &|_| None).to_string();
+        assert!(!said.contains("@everyone") && !said.contains("<@&") && !said.contains("](http://b") && said.contains("café **é**"), "{said}");
+    }
+
+    #[test]
+    fn a_long_detailed_conversation_fits_whole_too() {
+        let long = |_: &[i64]| Some(format!("https://a-long-name.example.com/clip/{}.m4a", "9".repeat(60)));
+        let can = detailed("https://a-long-name.example.com");
+        let mut said: Vec<Said> = vec![];
+        for n in 0..100 {
+            let next = Said::of(&Call { signal: Some(10), emergency: true, incident_type: Some("Motor vehicle incident".into()), keywords: vec!["word".into()], tones: vec![page(&[812.0, 1516.0], None)],
+                placement: Some(Placement { label: format!("{n} Long Name Boulevard, Spring"), lat: 30.123_456, lon: -95.123_456, ..Default::default() }), ..call(n, 100 + n * 5, &format!("Engine {n}"), &"some word ".repeat(6)) });
+            if goes_on(&said, &next) { said.push(next); }
+        }
+        let c = card(&said, &can, &long);
+        let text = c["description"].as_str().unwrap();
+        assert!(said.len() > 3 && !text.ends_with('…') && text.encode_utf16().count() < 4096, "{} calls, {}", said.len(), text.encode_utf16().count());
     }
 
     #[test]

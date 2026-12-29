@@ -125,14 +125,26 @@ impl Discord {
         }
     }
 
+    /// The server the bot is in, when there's no doubt which.
+    async fn only_server(&self, d: &config::Discord) -> Option<String> {
+        let all = self.0.rest.get(&d.bot_token, "/users/@me/guilds").await.ok()?;
+        let [one] = all.as_array()?.as_slice() else { return None };
+        one["id"].as_str().filter(|id| is_id(id)).map(Into::into)
+    }
+
     /// For the settings page: what can be chosen, and what's wrong.
     pub async fn info(&self) -> Result<Value> {
-        let d = self.0.cfg.get().notify.discord.clone();
+        let mut d = self.0.cfg.get().notify.discord.clone();
         let mut v = json!({ "ok": false, "bot": null, "guild": null, "inviteUrl": null, "channels": [], "roles": [], "voice": null, "problems": [], "old": [] });
         if d.bot_token.is_empty() {
             v["message"] = "Enter the bot token first.".into();
             v["problems"] = json!(["Enter the bot token first."]);
             return Ok(v);
+        }
+        if d.guild_id.is_empty() && let Some(only) = self.only_server(&d).await {
+            // Versions 1 and 2 never asked for it either.
+            self.0.cfg.update(|c| if c.notify.discord.bot_token == d.bot_token && c.notify.discord.guild_id.is_empty() { c.notify.discord.guild_id.clone_from(&only) })?;
+            d.guild_id = only;
         }
         let mut wrong: Vec<String> = if d.enabled { locked(&self.0.problems).values().cloned().collect() } else { vec![] };
         match look(&self.0.rest, &d).await {
@@ -141,7 +153,7 @@ impl Discord {
                 v["inviteUrl"] = invite(&d, &app).into();
                 v["bot"] = bot.into();
                 match seen {
-                    Err(_) if !is_id(&d.guild_id) => wrong.push("Enter the server ID.".into()),
+                    _ if !is_id(&d.guild_id) => wrong.push("Enter the server ID.".into()),
                     Err(Fail::Gone | Fail::Forbidden(..)) => wrong.push("The bot isn't in that server yet. Use the invite link.".into()),
                     Err(e) => wrong.push(e.to_string()),
                     Ok(s) => {
