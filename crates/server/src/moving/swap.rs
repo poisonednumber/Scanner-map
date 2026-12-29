@@ -153,7 +153,7 @@ fn check(file: &Path, audio: bool) -> Result<()> {
         // Everybody signs in again; the old computer's cookies are nobody's business here.
         tx.execute("DELETE FROM sessions", [])?;
         if audio {
-            tx.execute("UPDATE calls SET audio_place='local' WHERE audio_place<>'remote'", [])?;
+            tx.execute("UPDATE calls SET audio_place='local' WHERE audio_place NOT IN ('remote','borrowed')", [])?;
         }
         Ok(())
     })?;

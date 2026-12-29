@@ -45,6 +45,10 @@ const FOLDER_PATIENCE: Duration = Duration::from_secs(10);
 const WHOLE: u64 = 8 << 20;
 const CACHE: usize = 64 << 20;
 
+/// `audio_place` of a recording in an older Scanner Map's bucket (`storage.old_s3`). That program may still use it, so it's
+/// played from there and nothing else: no clean-up, move or deleted call ever touches the file.
+pub const BORROWED: &str = "borrowed";
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Trouble {
     #[error("this call's audio isn't kept any more")]
@@ -192,6 +196,10 @@ impl Store {
         }
         if let Some(b) = self.cached(rel) {
             return Ok(Audio::Memory(b));
+        }
+        if place == BORROWED {
+            let old = self.settings().old_s3;
+            return if old.bucket.trim().is_empty() { Err(Trouble::Missing) } else { self.in_buckets(&[old], rel).await };
         }
         let known = self.known();
         let (folders, buckets) = (self.folders(&known), self.buckets(&known));

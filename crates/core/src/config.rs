@@ -393,6 +393,8 @@ pub struct Storage {
     /// "local", "s3", or "both" (local first, with a copy in S3)
     pub place: String,
     pub s3: S3,
+    /// Where an older Scanner Map keeps its recordings. Only ever read: nothing is put, moved or deleted there.
+    pub old_s3: S3,
     /// "m4a": every recording is kept as M4A once it has been read; "original": as it arrived.
     pub audio_format: String,
     /// With "original": audio older than this becomes M4A after all; 0 never.
@@ -444,7 +446,7 @@ impl Default for Storage {
     fn default() -> Self {
         Self {
             audio_days: 30, calls_days: 0, max_audio_gb: 0, backups: 7, keep_incident_audio: true, keep_rules: vec![], audio_folder: String::new(), backup_folder: String::new(),
-            place: "local".into(), s3: S3::default(), audio_format: "m4a".into(), compress_after_days: 0, compress_kbps: 24, archive: Archive::default(),
+            place: "local".into(), s3: S3::default(), old_s3: S3::default(), audio_format: "m4a".into(), compress_after_days: 0, compress_kbps: 24, archive: Archive::default(),
         }
     }
 }
@@ -609,7 +611,7 @@ pub const SECRET_MASK: &str = "••••••••";
 
 impl Config {
     fn secrets(&mut self) -> Vec<&mut String> {
-        let mut all = vec![&mut self.speech.api_key, &mut self.ai.api_key, &mut self.geo.google_key, &mut self.geo.locationiq_key, &mut self.notify.discord.bot_token, &mut self.storage.s3.secret_key, &mut self.remote.token];
+        let mut all = vec![&mut self.speech.api_key, &mut self.ai.api_key, &mut self.geo.google_key, &mut self.geo.locationiq_key, &mut self.notify.discord.bot_token, &mut self.storage.s3.secret_key, &mut self.storage.old_s3.secret_key, &mut self.remote.token];
         all.extend(self.ingest.trunk_recorder_pro.iter_mut().map(|s| &mut s.token));
         all.extend(self.notify.channels.iter_mut().map(|c| &mut c.token));
         all.extend(self.speech.helpers.iter_mut().map(|h| &mut h.api_key));
@@ -640,6 +642,7 @@ impl Config {
         restore(&mut self.geo.locationiq_key, Some(&stored.geo.locationiq_key));
         restore(&mut self.notify.discord.bot_token, Some(&stored.notify.discord.bot_token));
         restore(&mut self.storage.s3.secret_key, Some(&stored.storage.s3.secret_key));
+        restore(&mut self.storage.old_s3.secret_key, Some(&stored.storage.old_s3.secret_key));
         restore(&mut self.remote.token, Some(&stored.remote.token));
         for s in &mut self.ingest.trunk_recorder_pro {
             restore(&mut s.token, stored.ingest.trunk_recorder_pro.iter().find(|o| o.url == s.url).map(|o| &o.token));

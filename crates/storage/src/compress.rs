@@ -89,7 +89,7 @@ impl Store {
         loop {
             // Where originals are kept, starred ones stay as they were made. A length says what the result will take, without decoding.
             let rows: Vec<Row> = self.db.read_async(move |c| {
-                Ok(c.prepare_cached(&format!("SELECT id,audio_path,COALESCE(audio_mime,''),audio_place FROM calls WHERE id>?1 AND started_at<?2 AND audio_path IS NOT NULL AND (?3 OR starred=0) AND NOT {BUSY}
+                Ok(c.prepare_cached(&format!("SELECT id,audio_path,COALESCE(audio_mime,''),audio_place FROM calls WHERE id>?1 AND started_at<?2 AND audio_path IS NOT NULL AND audio_place<>'borrowed' AND (?3 OR starred=0) AND NOT {BUSY}
                     AND audio_path NOT LIKE '%{DONE}' AND audio_path NOT LIKE '%-small.mp3' AND duration_ms>0 AND audio_bytes*9 > duration_ms*{kbps}/8*10+2000 ORDER BY id LIMIT {BATCH}"))?
                     .query_map(params![last, before, all], |r| Ok(Row { id: r.get(0)?, path: r.get(1)?, mime: r.get(2)?, place: r.get(3)? }))?.collect::<rusqlite::Result<_>>()?)
             }).await?;
@@ -121,7 +121,7 @@ impl Store {
             return Ok(());
         }
         let row = self.db.read_async(move |c| {
-            Ok(c.query_row(&format!("SELECT id,audio_path,COALESCE(audio_mime,''),audio_place FROM calls WHERE id=?1 AND audio_path IS NOT NULL AND NOT {BUSY} AND audio_path NOT LIKE '%{DONE}'"), [id],
+            Ok(c.query_row(&format!("SELECT id,audio_path,COALESCE(audio_mime,''),audio_place FROM calls WHERE id=?1 AND audio_path IS NOT NULL AND audio_place<>'borrowed' AND NOT {BUSY} AND audio_path NOT LIKE '%{DONE}'"), [id],
                 |r| Ok(Row { id: r.get(0)?, path: r.get(1)?, mime: r.get(2)?, place: r.get(3)? })).optional()?)
         }).await?;
         if let Some(row) = row {

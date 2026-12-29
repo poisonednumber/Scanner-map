@@ -130,7 +130,7 @@ impl Store {
     }
     async fn rows(&self, filter: String, args: Vec<i64>) -> Result<Vec<Row>> {
         self.db.read_async(move |c| {
-            let mut q = c.prepare_cached(&format!("SELECT id,audio_path,audio_place FROM calls WHERE audio_path IS NOT NULL AND {filter}"))?;
+            let mut q = c.prepare_cached(&format!("SELECT id,audio_path,audio_place FROM calls WHERE audio_path IS NOT NULL AND audio_place<>'borrowed' AND {filter}"))?;
             Ok(q.query_map(rusqlite::params_from_iter(args), |r| Ok(Row { id: r.get(0)?, path: r.get(1)?, place: r.get(2)? }))?.collect::<rusqlite::Result<_>>()?)
         }).await
     }
@@ -290,7 +290,7 @@ impl Store {
     }
     async fn new_job(&self) -> Result<Job> {
         self.known(); // takes note of the place used so far
-        let (up_to, total) = self.db.read_async(|c| Ok(c.query_row("SELECT COALESCE(MAX(id),0),COUNT(*) FROM calls WHERE audio_path IS NOT NULL", [], |r| Ok((r.get(0)?, r.get(1)?)))?)).await?;
+        let (up_to, total) = self.db.read_async(|c| Ok(c.query_row("SELECT COALESCE(MAX(id),0),COUNT(*) FROM calls WHERE audio_path IS NOT NULL AND audio_place<>'borrowed'", [], |r| Ok((r.get(0)?, r.get(1)?)))?)).await?;
         Ok(Job { up_to, total, to: self.target(), ..Default::default() })
     }
     fn target(&self) -> String {

@@ -132,7 +132,29 @@ pub fn hash_password(password: &str) -> anyhow::Result<String> {
     let salt = SaltString::encode_b64(&rand::random::<[u8; 16]>()).map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(argon2::Argon2::default().hash_password(password.as_bytes(), &salt).map_err(|e| anyhow::anyhow!("{e}"))?.to_string())
 }
+/// How 2.0 kept a password. It's replaced by ours the first time that person signs in.
+pub fn hash_from_v2(salt: &str, hash: &str) -> String {
+    format!("{V2}{salt}${hash}")
+}
+const V2: &str = "$v2$";
+/// PBKDF2 with SHA-512, 10,000 rounds and 64 bytes, which is exactly one block.
+fn check_v2(password: &str, kept: &str) -> bool {
+    use hmac::{Hmac, Mac};
+    let Some((salt, want)) = kept.split_once('$').and_then(|(s, h)| Some((s, hex::decode(h).ok()?))) else { return false };
+    let Ok(key) = Hmac::<sha2::Sha512>::new_from_slice(password.as_bytes()) else { return false };
+    let round = |data: &[&[u8]]| { let mut m = key.clone(); data.iter().for_each(|d| m.update(d)); m.finalize().into_bytes() };
+    let mut last = round(&[salt.as_bytes(), &[0, 0, 0, 1]]);
+    let mut sum = last;
+    for _ in 1..10_000 {
+        last = round(&[&last]);
+        sum.iter_mut().zip(&last).for_each(|(a, b)| *a ^= b);
+    }
+    want.len() == sum.len() && want.iter().zip(&sum).fold(0, |d, (a, b)| d | (a ^ b)) == 0
+}
 fn check_password(password: &str, hash: &str) -> bool {
+    if let Some(kept) = hash.strip_prefix(V2) {
+        return check_v2(password, kept);
+    }
     PasswordHash::new(hash).is_ok_and(|h| argon2::Argon2::default().verify_password(password.as_bytes(), &h).is_ok())
 }
 
@@ -238,11 +260,18 @@ async fn login(State(app): S, ConnectInfo(peer): ConnectInfo<SocketAddr>, header
         }).optional()?;
         // Hash either way, so the time taken doesn't tell which names exist.
         Ok(match row {
-            Some((user, hash)) => check_password(&l.password, &hash).then_some(user),
+            Some((user, hash)) => match check_password(&l.password, &hash) {
+                true => Some((user, if hash.starts_with(V2) { Some((hash, hash_password(&l.password)?)) } else { None })),
+                false => None,
+            },
             None => { hash_password(&l.password)?; None }
         })
     }).await?;
-    match found {
+    if let Some((user, Some((old, new)))) = &found {
+        let (id, old, new) = (user.id, old.clone(), new.clone());
+        app.db.write_async(move |tx| Ok(tx.execute("UPDATE users SET password_hash=?1 WHERE id=?2 AND password_hash=?3", params![new, id, old])?)).await?;
+    }
+    match found.map(|f| f.0) {
         Some(user) => sign_in(&app, &headers, user).await,
         None => Err(ApiError::new(StatusCode::UNAUTHORIZED, "That name and password don't match.")),
     }
@@ -282,6 +311,14 @@ async fn password(State(app): S, headers: HeaderMap, Json(p): Json<ChangePasswor
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passwords_from_v2_still_open_the_door() {
+        // Node: crypto.pbkdf2Sync('correct horse', '00ff', 10000, 64, 'sha512').toString('hex')
+        let kept = hash_from_v2("00ff", "bcfd387e8166aece5e5603e84c550e00d47f0dad9107dc82d02f2986cdfe9dd3ddbfd14e8f61b45144e08bb9f30b8b8c444f51cf8752dc86f5c7d70c8da3f052");
+        assert!(check_password("correct horse", &kept));
+        assert!(!check_password("correct horsf", &kept) && !check_password("", &kept) && !check_password("x", &hash_from_v2("00ff", "")));
+    }
 
     #[test]
     fn tries_are_counted_by_who_makes_them() {

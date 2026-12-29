@@ -134,7 +134,7 @@ async fn pick(State(app): S, _: Admin, Json(p): Json<Pick>) -> ApiResult<Value> 
     if p.dry_run {
         let since = parts.since.unwrap_or(0);
         let (calls, audio, bytes): (i64, i64, i64) = app.db.read_async(move |c| {
-            Ok(c.query_row("SELECT COUNT(*),COUNT(audio_path) FILTER (WHERE audio_place<>'remote'),COALESCE(SUM(audio_bytes) FILTER (WHERE audio_path IS NOT NULL AND audio_place<>'remote'),0) FROM calls WHERE started_at>=?1", [since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)
+            Ok(c.query_row("SELECT COUNT(*),COUNT(audio_path) FILTER (WHERE audio_place NOT IN ('remote','borrowed')),COALESCE(SUM(audio_bytes) FILTER (WHERE audio_path IS NOT NULL AND audio_place NOT IN ('remote','borrowed')),0) FROM calls WHERE started_at>=?1", [since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?)
         }).await?;
         return Ok(Json(json!({ "calls": calls, "recordings": audio, "audioBytes": bytes })));
     }

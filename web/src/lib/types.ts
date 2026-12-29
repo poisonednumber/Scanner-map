@@ -89,7 +89,7 @@ export interface Site { name: string; lat: number; lon: number; zoom: number; ti
 export interface KeepRule { service: string; talkgroups: string[]; audioDays: number }
 export interface StorageConfig {
   audioDays: number; callsDays: number; maxAudioGb: number; backups: number; keepIncidentAudio: boolean; keepRules: KeepRule[]; audioFolder: string; backupFolder: string; place: string
-  s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretKey: string }; audioFormat: string; compressAfterDays: number; compressKbps: number; archive: { enabled: boolean; folder: string; format: string }
+  s3: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretKey: string }; oldS3: { endpoint: string; region: string; bucket: string; prefix: string; accessKey: string; secretKey: string }; audioFormat: string; compressAfterDays: number; compressKbps: number; archive: { enabled: boolean; folder: string; format: string }
 }
 export interface StorageInfo { local: { bytes: number; files: number; freeBytes: number }; remote: { bytes: number; files: number } | null; parked: number; perDay: { at: number; bytes: number }[]; oldestAt: number | null; job: { done: number; total: number } | null }
 export interface DiscordFeed { name: string; enabled: boolean; channelId: string; what: string; services: string[]; talkgroups: string[]; keywords: string[]; maxPriority: string; pingRoles: string[]; quietHours: string }

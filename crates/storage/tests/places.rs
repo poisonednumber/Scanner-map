@@ -2,7 +2,7 @@
 
 use futures_util::TryStreamExt;
 use rusqlite::params;
-use sm_core::config::{Archive, KeepRule, Storage};
+use sm_core::config::{Archive, KeepRule, S3, Storage};
 use sm_core::{Bus, ConfigStore, Db, Event, SourceKind, db, now_ms};
 use sm_storage::testing::{BUCKET, FakeS3};
 use sm_storage::{Store, Trouble};
@@ -287,6 +287,33 @@ async fn rules_decide_how_long_audio_stays() {
     h.set(|s| s.calls_days = 45);
     h.store.clean(now_ms()).await.unwrap();
     assert_eq!(h.count("SELECT COUNT(*) FROM calls WHERE started_at<strftime('%s','now')*1000-45*86400000.0"), 1);
+}
+
+/// The older program may still be running on the same bucket. Whatever happens here, its files stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn borrowed_recordings_are_played_and_never_touched() {
+    let (theirs, ours) = (FakeS3::start(), FakeS3::start());
+    let h = Home::new(Storage { audio_days: 1, max_audio_gb: 1, old_s3: S3 { prefix: String::new(), ..theirs.settings() }, ..s3(&ours, "s3") });
+    let keys: Vec<String> = (0..4).map(|i| format!("2026/09/20/14/20260920_14000{i}_txwarn_Disp_TO_711_FROM_7.m4a")).collect();
+    for (i, k) in keys.iter().enumerate() {
+        theirs.objects.lock().unwrap().insert(k.clone(), bytes::Bytes::from_static(b"old audio"));
+        h.sql(&format!("INSERT INTO calls(system_id,tgid,started_at,received_at,kind,status,duration_ms,audio_path,audio_mime,audio_bytes,audio_place) VALUES(1,711,{0},{0},'other','done',5000,'{k}','audio/mp4',2000000000,'borrowed')", now_ms() - (90 + i as i64) * DAY));
+    }
+    let (_, own) = h.call(1, 0, &wav(1));
+    assert_eq!(&h.store.read(&keys[0], "borrowed").await.unwrap()[..], b"old audio");
+    // Too old, too much, moved elsewhere, made smaller.
+    h.store.clean(now_ms()).await.unwrap();
+    h.moved().await;
+    h.store.compress(now_ms()).await.unwrap();
+    h.store.clean(now_ms()).await.unwrap();
+    assert_eq!(h.count("SELECT COUNT(*) FROM calls WHERE audio_place='borrowed' AND audio_path IS NOT NULL"), 4);
+    // One deleted by hand, the rest because calls themselves only stay so long.
+    h.store.delete(&keys[0], "borrowed").unwrap();
+    h.set(|s| s.calls_days = 30);
+    h.store.clean(now_ms()).await.unwrap();
+    assert_eq!(h.count("SELECT COUNT(*) FROM calls"), 1);
+    assert_eq!(theirs.keys(), keys);
+    assert!(ours.keys().iter().all(|k| k.starts_with("radio/")) && !ours.keys().is_empty(), "{own}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
