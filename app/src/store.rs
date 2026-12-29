@@ -101,7 +101,7 @@ pub fn use_clearer(db: &db::Db, files: &Store, id: i64, c: &IncomingCall, durati
 /// exactly one such list knows its talkgroup, that list is this system.
 fn adopt(tx: &Connection, c: &IncomingCall) -> Result<()> {
     let key = c.system_key.trim().to_lowercase();
-    if tx.query_row("SELECT EXISTS(SELECT 1 FROM systems WHERE key=?1)", [&key], |r| r.get(0))? {
+    if db::known_system(tx, &key)?.is_some() {
         return Ok(());
     }
     let waiting: Vec<i64> = tx.prepare_cached("SELECT s.id FROM systems s JOIN talkgroups t ON t.system_id=s.id WHERE s.last_call_at IS NULL AND t.tgid=?1 AND t.origin<>'learned' LIMIT 2")?
