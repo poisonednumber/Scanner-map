@@ -34,7 +34,7 @@ async fn calls_play_in_order_and_the_channel_shows_who_talks() {
     // The first starts at once; of the rest the older goes first, whichever came first.
     for n in [0, 2, 1] { arrives(&w, &calls[n]); }
     until("three calls", || (w.ears.0.lock().unwrap().played.len() == 3).then_some(())).await;
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    until("the end of the last", || statuses(&w).last().is_some_and(|s| s.1.starts_with("Listening")).then_some(())).await;
     let played: Vec<_> = w.ears.0.lock().unwrap().played.clone();
     assert_eq!(played.len(), 3, "not the police call");
     for p in played.windows(2) { let gap = p[1].0 - p[0].0; assert!(gap >= Duration::from_millis(595) && gap < Duration::from_millis(900), "{gap:?}"); }
