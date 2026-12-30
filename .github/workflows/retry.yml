@@ -1,0 +1,38 @@
+# GitHub sometimes has no free computer (mostly Macs) for a job and drops it, which looks like a failed check.
+# This starts such jobs again, up to three times. A job that ran and failed is left alone.
+name: Retry
+on:
+  workflow_run:
+    workflows: [Check, Release]
+    types: [completed]
+permissions: { actions: write, checks: read }
+jobs:
+  retry:
+    if: contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt <= 3
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.id) \(.conclusion)"')
+          dropped=0
+          while read -r id conclusion; do
+            [ -n "$id" ] || continue
+            notes=$(gh api "repos/$REPO/check-runs/$id/annotations" -q '.[].message')
+            if grep -q "not acquired by Runner" <<< "$notes"; then
+              dropped=$((dropped + 1))
+            elif [ "$conclusion" = failure ]; then
+              echo "Job $id ran and failed. Not trying again."
+              exit 0
+            fi
+          done <<< "$jobs"
+          if [ "$dropped" = 0 ]; then
+            echo "No job was dropped for want of a computer."
+            exit 0
+          fi
+          echo "$dropped dropped, starting again."
+          gh run rerun "$RUN" --failed --repo "$REPO"

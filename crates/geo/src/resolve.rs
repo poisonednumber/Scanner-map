@@ -833,8 +833,10 @@ impl<'a> Resolver<'a> {
         let first = distinct.first()?.clone();
         let mut reasons = first.reasons.clone();
         let mut confidence = first.score;
-        // The corner of the street and its cross street, a few houses on, is no other place.
-        let is_same_street = |c: &Cand| c.method == GeoMethod::Intersection && first.method != GeoMethod::Intersection && first.like.is_some() && plane::dist(c.at, first.at) < 1000.0 && c.label.split(" & ").any(|s| first.label.ends_with(s));
+        // The corner of the street and its cross street, a few houses on, is no other place. Nor is the house, seen from the corner.
+        let is_house_by = |house: &Cand, corner: &Cand| corner.method == GeoMethod::Intersection && house.method != GeoMethod::Intersection && house.like.is_some()
+            && plane::dist(house.at, corner.at) < 1000.0 && corner.label.split(" & ").any(|s| house.label.ends_with(s));
+        let is_same_street = |c: &Cand| is_house_by(&first, c) || is_house_by(c, &first);
         // "Maple Leaf Dr" and "Mapleleaf Drive", next to each other on the map: one street, listed twice.
         let letters = |c: &Cand| words::tokens(c.label.split(',').next().unwrap_or("")).into_iter().map(|w| street::kind_of(&w).map_or(w, str::to_string)).collect::<String>();
         let is_listed_twice = |c: &Cand| letters(c) == letters(&first) && plane::dist(c.at, first.at) < LISTED_TWICE_M;

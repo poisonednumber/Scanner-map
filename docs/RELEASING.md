@@ -14,6 +14,8 @@ People's one-click updates come from GitHub releases on this repository, so noth
 2. Write what changed in `docs/releases/<version>.md`, such as `3.0.0.md`. Without that file GitHub lists the commits.
 3. `git tag v3.0.0 && git push origin v3.0.0`
 
+When GitHub has no free computer for a job, `retry.yml` starts it again by itself, up to three times. A job that ran and failed needs a look.
+
 A version with a dash (`3.1.0-beta.1`) becomes a pre-release and only goes to people on the beta channel. Betas of 3.0.0 are the exception: until 3.0.0 is out, everyone gets them.
 
 ## What an update does on someone's computer

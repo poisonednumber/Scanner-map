@@ -69,6 +69,12 @@ pub fn read_number(words: &[String]) -> Option<(String, usize)> {
                 used = i;
                 continue;
             }
+            // "512-512 Hartford Drive": said twice to be sure. Longer ones do not fit together below anyway.
+            if let [(g, Open::No)] = &groups[..] && *g >= 100 && w.len() == 3 && w.parse() == Ok(*g) {
+                i += 1;
+                used = i;
+                continue;
+            }
             let have: usize = groups.iter().map(|g| g.0.to_string().len()).sum();
             if have + w.len() > 6 {
                 break;
@@ -174,7 +180,7 @@ mod tests {
             ("twelve oh five", 1205), ("eleven thousand two hundred", 11200), ("five thousand", 5000), ("nine nine zero one", 9901),
             ("one twenty three", 123), ("12,402", 12402), ("1-1-2-0-1", 11201), ("one hundred and twenty", 120), ("eighty six hundred block", 8600),
             ("nineteen", 19), ("eleven thousand two hundred forty five", 11245), ("8 05", 805), ("12402B", 12402),
-            ("13,00012", 13012), ("10,000610", 10610), ("12,0007", 12007), ("19000 310", 19310), ("10,000", 10000), ("5000 12", 500012),
+            ("13,00012", 13012), ("10,000610", 10610), ("12,0007", 12007), ("19000 310", 19310), ("10,000", 10000), ("5000 12", 500012), ("512-512", 512), ("512, 512", 512), ("512 513", 512513), ("12 12", 1212),
         ] {
             assert_eq!(house_number(said), Some(want), "{said}");
         }

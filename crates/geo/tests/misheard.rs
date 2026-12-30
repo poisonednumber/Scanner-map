@@ -60,6 +60,7 @@ fn town() -> (tempfile::TempDir, Geo) {
                 c.execute("INSERT INTO lines(road_id,fips,geom) VALUES(?1,'00001',?2)", (id, blob(&l)))?;
             }
         }
+        c.execute("INSERT INTO ranges(road_id,fips,side,a,b,geom) SELECT road_id,fips,1,4701,4799,geom FROM lines WHERE road_id=20", [])?;
         Ok(())
     }).unwrap();
     let geo = Geo::open(dir.path(), cfg, Db::open(&dir.path().join("t.db")).unwrap(), Bus::default()).unwrap();
@@ -222,6 +223,13 @@ async fn a_street_listed_twice_is_no_rival_of_itself() {
     let (_dir, geo) = town();
     let p = ask(&geo, "19310", "Lanternhouse Road", None, vec![]).await.unwrap();
     assert!(p.label == "19310 Lanternhouse Road" && p.confidence > 0.9, "{p:?}");
+}
+
+#[tokio::test]
+async fn the_house_by_the_corner_is_no_rival_of_the_corner() {
+    let (_dir, geo) = town();
+    let p = ask(&geo, "4711", "Quillfallow Blvd", Some("Marigold Tpke"), vec![]).await;
+    assert_eq!(pin(p).as_deref(), Some("Quillfeather Blvd & Marigold Tpke"));
 }
 
 #[tokio::test]

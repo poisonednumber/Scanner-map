@@ -403,7 +403,7 @@ mod split_tests {
 
     #[test]
     fn thousands_written_in_pieces_are_one_house_number() {
-        for (said, want) in [("Medic Local, 13,00012, Hartford Drive, Cross Street Elm Lane, unconscious person.", "13012"), ("Lakeside Village, 19000 310 Hartford Drive, sick person, Ambulance 702.", "19310")] {
+        for (said, want) in [("Medic Local, 13,00012, Hartford Drive, Cross Street Elm Lane, unconscious person.", "13012"), ("512-512 Hartford Drive, sick person, Ambulance 702.", "512"), ("Lakeside Village, 19000 310 Hartford Drive, sick person, Ambulance 702.", "19310")] {
             let l = extract(&ExtractRequest { transcript: said.into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() }).locations;
             assert_eq!((l[0].house_number.as_deref(), l[0].street.as_deref()), (Some(want), Some("Hartford Drive")), "{l:?}");
         }
