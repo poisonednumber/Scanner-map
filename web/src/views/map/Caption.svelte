@@ -7,6 +7,7 @@
   import type { LiveMap } from '../../lib/mapkit'
   import { player } from '../../lib/player.svelte'
   import type { CallDetail } from '../../lib/types'
+  import Said from '../../components/Said.svelte'
   // One bubble at a time, for the call that is playing: beside the unit that speaks if we know where it is, else on the call's pin.
   let { map, units, still = false }: { map: LiveMap; units: boolean; still?: boolean } = $props()
   let box = $state<HTMLElement>(), full = $state.raw<CallDetail | null>(null)
@@ -40,7 +41,7 @@
   <div class={['cap', { still }]} bind:this={box} aria-hidden="true">
     <span class="head"><strong class="ellipsis">{#if said!.who}<Speaker who={said!.who} />{:else}{call.tgLabel}{/if}</strong>
       <span class="wave">{#each bars as b, i (i)}<i style:transform="scaleY({Math.max(0.12, b)})"></i>{/each}</span></span>
-    {#if said!.text}<span class="text">{said!.text}</span>{/if}
+    {#if said!.text}<span class="text"><Said text={said!.text} /></span>{/if}
   </div>
 {/if}
 <style>

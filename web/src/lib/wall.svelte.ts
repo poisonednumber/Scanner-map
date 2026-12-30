@@ -17,6 +17,8 @@ export interface WallPrefs {
   clock: 'off' | 'small' | 'large'; card: boolean
   /** Next to the clock: calls per minute, and how well they come in. */
   rate: boolean; signal: boolean
+  /** Who is talking now, along the bottom. */
+  air: boolean
   /** Over how many minutes, and each system on its own or all together. */
   over: number; apart: boolean
   /** Minutes on the map before the board gets a turn. 0 never does. */
@@ -27,7 +29,7 @@ export interface WallPrefs {
   /** Say when something stops working. */
   trouble: boolean
 }
-export const usual: WallPrefs = { quiet: 'tour', hold: 14, zoom: 14, least: 'p4', near: true, round: true, fit: false, clock: 'small', card: true, rate: true, signal: true, over: 1, apart: true, board: 0, loud: false, chime: 'none', flash: true, dim: false, from: '22:00', to: '06:00', hide: true, trouble: true }
+export const usual: WallPrefs = { quiet: 'tour', hold: 14, zoom: 14, least: 'p4', near: true, round: true, fit: false, clock: 'small', card: true, rate: true, signal: true, air: true, over: 1, apart: true, board: 0, loud: false, chime: 'none', flash: true, dim: false, from: '22:00', to: '06:00', hide: true, trouble: true }
 export const BOARD_MS = 30_000
 /** The same phones for the map and the board, or they would differ in between. */
 export const wallPhone = new MediaQuery('(max-width: 560px), (max-width: 760px) and (orientation: portrait)')

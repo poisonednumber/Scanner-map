@@ -502,19 +502,21 @@ struct SearchQuery {
 async fn search(State(app): S, Viewer(user): Viewer, Query(s): Query<SearchQuery>) -> ApiResult<Value> {
     let q: String = s.q.trim().chars().take(100).collect();
     if q.len() < 2 {
-        return Ok(Json(json!({ "places": [], "calls": [], "incidents": [], "units": [], "talkgroups": [] })));
+        return Ok(Json(json!({ "places": [], "calls": [], "incidents": [], "units": [], "talkgroups": [], "plates": [] })));
     }
     let (words, pattern) = (fts(&q), like(&q));
+    let (typed, is_member) = (q.clone(), user.is_some());
     let found = app.db.read_async(move |c| {
         let calls = match words { Some(w) => db::calls(c, "WHERE c.id IN (SELECT rowid FROM calls_fts WHERE calls_fts MATCH ?1) ORDER BY c.started_at DESC LIMIT 8", &[&w])?, None => vec![] };
         Ok((calls,
             db::incidents(c, "WHERE i.merged_into IS NULL AND (i.incident_type LIKE ?1 ESCAPE '\\' OR i.address LIKE ?1 ESCAPE '\\') ORDER BY i.opened_at DESC LIMIT 6", &[&pattern])?,
             db::units(c, "WHERE u.name LIKE ?1 ESCAPE '\\' OR u.key LIKE ?1 ESCAPE '\\' ORDER BY u.last_heard_at DESC LIMIT 6", &[&pattern])?,
-            db::talkgroups(c, "WHERE t.label LIKE ?1 ESCAPE '\\' OR t.name LIKE ?1 ESCAPE '\\' OR CAST(t.tgid AS TEXT) LIKE ?1 ORDER BY t.last_call_at DESC LIMIT 8", &[&pattern])?))
+            db::talkgroups(c, "WHERE t.label LIKE ?1 ESCAPE '\\' OR t.name LIKE ?1 ESCAPE '\\' OR CAST(t.tgid AS TEXT) LIKE ?1 ORDER BY t.last_call_at DESC LIMIT 8", &[&pattern])?,
+            if is_member { crate::plates::matching(crate::plates::heard(c)?, &typed).into_iter().take(5).collect() } else { vec![] }))
     });
     let (found, places) = tokio::join!(found, app.geo.search(&q, user.is_some()));
-    let (calls, incidents, units, talkgroups) = found?;
-    Ok(Json(json!({ "places": places.unwrap_or_default(), "calls": calls, "incidents": incidents, "units": units, "talkgroups": talkgroups })))
+    let (calls, incidents, units, talkgroups, plates) = found?;
+    Ok(Json(json!({ "places": places.unwrap_or_default(), "calls": calls, "incidents": incidents, "units": units, "talkgroups": talkgroups, "plates": plates })))
 }
 
 

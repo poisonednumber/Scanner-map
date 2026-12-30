@@ -7,6 +7,7 @@
   import { incidentStatuses, LIKELY, LIKELY_WHY } from '../lib/vocab'
   import Icon from './Icon.svelte'
   import Speaker from './Speaker.svelte'
+  import Said from './Said.svelte'
   /** Where an incident stands, since when, and who said so. */
   let { incident, events, calls }: { incident: Incident; events: IncidentEvent[]; calls: Call[] } = $props()
   const since = $derived(reached(incident, events))
@@ -27,7 +28,7 @@
   </div>
   <ol class="steps">{#each steps(incident, events, live.now) as s (s.key)}<li class={s.state} aria-current={s.state === 'now' ? 'step' : undefined}><span>{s.name}</span><time class="num">{s.at ? clock(s.at) : s.state === 'likely' ? 'likely' : ''}</time></li>{/each}</ol>
   {#if said}
-    <blockquote><p>“{said.text}”</p>
+    <blockquote><p>“<Said text={said.text} />”</p>
       <footer>{#if said.who}<Speaker who={said.who} />{/if}{#if said.call.hasAudio}<button class="btn sm" onclick={() => player.play(said.call)}><Icon name={playing ? 'pause' : 'play'} size={15} />{playing ? 'Pause' : 'Hear it'}</button>{/if}</footer></blockquote>
   {/if}
   {#if done.length}

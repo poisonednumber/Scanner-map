@@ -116,6 +116,7 @@ class MainActivity : Activity() {
         w.setBackgroundColor(getColor(R.color.ground))
         w.settings.apply {
             javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = false; setGeolocationEnabled(true); allowFileAccess = false; allowContentAccess = false; setSupportMultipleWindows(false)
+            useWideViewPort = true // "Small" asks for a smaller page; without this only its text would shrink.
             userAgentString = "$userAgentString ScannerMapApp/${BuildConfig.VERSION_NAME}"
         }
         // Without this Android may end the page while its sound is all that's left of it.

@@ -1,7 +1,7 @@
 // The shared picture of "now": one web socket, and the recent calls, open incidents, units and jobs it keeps current.
 import { api, message } from './api'
 import { setTimezone } from './format'
-import type { AlertHit, Call, Incident, LiveEvent, ProgressInfo, Session, Site, Unit } from './types'
+import type { AlertHit, Call, Incident, LiveEvent, OnAirNow, ProgressInfo, Session, Site, Unit } from './types'
 
 type Handler<T extends LiveEvent['type']> = (e: Extract<LiveEvent, { type: T }>) => void
 const RECENT = 150
@@ -19,6 +19,8 @@ class Live {
   incidents = $state.raw<Map<number, Incident>>(new Map())
   units = $state.raw<Map<number, Unit>>(new Map())
   alerts = $state.raw<AlertHit[]>([])
+  /** Current only while somebody watches it, see watchAir. */
+  onAir = $state.raw<OnAirNow>({ calls: [], live: [] })
   jobs = $state.raw<Record<string, ProgressInfo>>({})
   loaded = $state(false)
   error = $state('')
@@ -36,6 +38,7 @@ class Live {
   private wanted = false
   private settle: ReturnType<typeof setTimeout> | undefined
   private everLive = false
+  private airWatchers = 0
   private heardAt = Date.now()
   private asked = 0
   private again: ReturnType<typeof setTimeout> | undefined
@@ -72,6 +75,14 @@ class Live {
     return () => set.delete(fn as (e: LiveEvent) => void)
   }
 
+  /** Who is talking changes all the time, so the server only tells pages that show it. */
+  watchAir(): () => void {
+    if (this.airWatchers++ === 0) this.say('on-air')
+    let done = false
+    return () => { if (done) return; done = true; if (--this.airWatchers === 0) { this.say('on-air off'); this.onAir = { ...this.onAir, calls: [] } } }
+  }
+  private say(what: string) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(what) }
+
   private async check() {
     try {
       const s = await api<Session>('/session')
@@ -103,6 +114,7 @@ class Live {
       this.link = 'live'
       this.heardAt = Date.now()
       this.retry = 0
+      if (this.airWatchers) this.say('on-air')
       // A job that was running when the line broke tells of itself again.
       if (this.everLive) { this.jobs = {}; this.epoch++; void this.refresh(); void this.check() }
       this.everLive = true
@@ -144,6 +156,7 @@ class Live {
       this.alerts = a.alerts
       this.error = ''
       this.loaded = true
+      void this.canHear()
       this.meanwhile.forEach((e) => this.keep(e))
       this.meanwhile = null
     } catch (e) {
@@ -152,6 +165,11 @@ class Live {
       this.error = message(e)
       if (this.wanted) this.again = setTimeout(() => void this.refresh(), AGAIN_MS)
     }
+  }
+
+  /** Which systems can be heard live has to be known before anyone presses Listen. */
+  private async canHear() {
+    try { const now = await api<OnAirNow>('/on-air'); this.onAir = this.airWatchers ? now : { calls: [], live: now.live } } catch { /* finished calls still play */ }
   }
 
   private apply(e: LiveEvent) {
@@ -169,6 +187,7 @@ class Live {
         else if (e.type === 'call_added') this.recent = [e.data, ...this.recent].sort((a, b) => b.startedAt - a.startedAt).slice(0, RECENT)
         break
       }
+      case 'on_air': this.onAir = e.data; break
       case 'call_removed': this.recent = this.recent.filter((c) => c.id !== e.data.id); break
       case 'incident_updated': {
         const next = new Map(this.incidents)

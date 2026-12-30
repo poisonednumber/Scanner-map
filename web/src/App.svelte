@@ -26,7 +26,7 @@
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const views: [RegExp, () => Promise<{ default: Component<any> }>][] = [
     [/^\/$/, () => import('./views/LiveMapView.svelte')], [/^\/(?:board|incidents)(?:\/(\d+))?$/, () => import('./views/Board.svelte')], [/^\/units(?:\/(\d+))?$/, () => import('./views/Units.svelte')],
-    [/^\/calls$/, () => import('./views/Calls.svelte')], [/^\/listen$/, () => import('./views/Listen.svelte')], [/^\/insights$/, () => import('./views/Insights.svelte')], [/^\/device$/, () => import('./views/Device.svelte')], [/^\/s\/([\w-]+)$/, () => import('./views/Shared.svelte')],
+    [/^\/plates(?:\/([\w-]+))?$/, () => import('./views/Plates.svelte')], [/^\/calls$/, () => import('./views/Calls.svelte')], [/^\/listen$/, () => import('./views/Listen.svelte')], [/^\/insights$/, () => import('./views/Insights.svelte')], [/^\/device$/, () => import('./views/Device.svelte')], [/^\/s\/([\w-]+)$/, () => import('./views/Shared.svelte')],
     [/^\/settings(?:\/([\w-]+))?$/, () => import('./views/settings/Settings.svelte')], [/^\/setup(?:\/([\w-]+))?$/, () => import('./views/setup/Setup.svelte')], [/^\/login$/, () => import('./views/Login.svelte')],
   ]
   let booted = $state(false)

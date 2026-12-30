@@ -1,6 +1,7 @@
 //! In-process event bus. The web socket forwards every event as JSON:
 //! `{"type":"call_updated","data":{...}}`.
 
+use crate::air::OnAir;
 use crate::model::{Call, Incident, IncidentEvent, Unit};
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -17,6 +18,8 @@ pub enum Event {
     UnitUpdated(Box<Unit>),
     UnitRemoved { id: i64 },
     Alert(AlertHit),
+    /// Who is talking now. Only for pages that asked for it.
+    OnAir(Box<OnAirNow>),
     /// Long job: engine download, area build, update. `fraction` is 0..1, None when unknown.
     #[serde(rename_all = "camelCase")]
     Progress { job: String, label: String, fraction: Option<f32>, done: bool, error: Option<String> },
@@ -24,6 +27,13 @@ pub enum Event {
     StatusChanged,
     /// Many calls or incidents changed at once; refetch what is on screen. Never for a single call.
     DataChanged,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct OnAirNow {
+    pub calls: Vec<OnAir>,
+    /// Systems that can be heard as they speak.
+    pub live: Vec<i64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

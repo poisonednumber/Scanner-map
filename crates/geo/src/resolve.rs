@@ -20,6 +20,8 @@ const MAX_STREETS: usize = 8;
 /// Trust in the only street of a longer name when it was said with another type.
 const ONLY_ONE: f64 = 0.86;
 const LONG_NAME: usize = 7;
+/// The furthest apart two meetings of the same two roads are still one place.
+const SAME_INTERCHANGE_M: f64 = 1500.0;
 /// House fronts sit about this far from the middle of the road.
 const SETBACK_M: f64 = 14.0;
 /// The same house number this far apart isn't the same house.
@@ -63,6 +65,13 @@ const NO_SUCH_NUMBER: i64 = 1_000_000;
 const NEAR_TIE: f64 = 0.12;
 /// How sure a name has to be to stand on its own.
 const EXACT: f64 = 0.93;
+/// Trust in the cross street of an address that wasn't understood, and how vague a point on it may be.
+const CROSS_ONLY: f64 = 0.75;
+const CROSS_ONLY_M: f64 = 400.0;
+/// From here on the address itself was found well enough.
+const FOUND: f64 = 0.55;
+/// Joining two words that a comma keeps apart takes a road of just that name.
+const WHOLE_NAME: f64 = 0.99;
 /// The middle of a street this short is close to every house on it.
 const SHORT_STREET_M: f64 = 600.0;
 /// A street's numbers say something about a missing one only when there are a few of them.
@@ -87,7 +96,8 @@ pub struct Cand {
     pub reasons: Vec<String>,
     /// How alike the name is, when this is a mapped number on a street that only sounds like the one that was said.
     pub alike: Option<f64>,
-    /// How sure the street's name is, when this is a house number on a street.
+    /// How sure the name is, when this is a house number on a street or a crossing. Of a crossing, the less sure street
+    /// counts, unless the other one meets only this one of all that sound like it.
     pub like: Option<f64>,
     /// The name that was said, though perhaps not its type.
     pub is_same_name: bool,
@@ -374,7 +384,7 @@ impl<'a> Resolver<'a> {
                         score *= 0.8;
                     }
                     if !out.iter().any(|o| o.score >= score && plane::dist(o.at, at) < 60.0) {
-                        out.push(Cand { at, label: format!("{} & {}", x.road.label, y.road.label), score, radius: 25.0 + gap, method: GeoMethod::Intersection, reasons, alike: None, like: None, is_same_name: false });
+                        out.push(Cand { at, label: format!("{} & {}", x.road.label, y.road.label), score, radius: 25.0 + gap, method: GeoMethod::Intersection, reasons, alike: None, like: Some(x.like.min(y.like)), is_same_name: false });
                     }
                 }
             }
@@ -382,6 +392,7 @@ impl<'a> Resolver<'a> {
         // One street was understood, and of all it meets only one sounds like the other.
         if let [only] = &mut out[..] && sure_side {
             only.score = (only.score * 1.1).min(0.97);
+            only.like = Some(1.0);
         }
         Ok(out)
     }
@@ -504,6 +515,21 @@ impl<'a> Resolver<'a> {
         }).collect())
     }
 
+    /// The address came out as nothing known, but its cross street was heard and is short: the house is by it.
+    fn cross_only(&self, cross: &str, m: &LocationMention) -> Result<Vec<Cand>> {
+        let known: Vec<Match> = self.streets(cross).into_iter().filter(|s| s.like >= EXACT).collect();
+        let mut out = self.street_only(cross, &known)?;
+        for c in &mut out {
+            c.score *= CROSS_ONLY;
+            c.radius += 100.0;
+            c.reasons.push("the address wasn't understood, so this is its cross street".into());
+            self.context(c, m, &[]);
+        }
+        // A longer street says too little about one house on another.
+        out.retain(|c| c.radius < CROSS_ONLY_M);
+        Ok(out)
+    }
+
     fn town(&self, name: &str) -> Option<&'a crate::store::Town> {
         let said = Name::new(name);
         self.ix.towns.iter().map(|t| (street::core_likeness(&said.street.core, &said.sound, &Name::new(&t.name).street.core, &Name::new(&t.name).sound) + if t.rings.is_empty() { 0.0 } else { 0.01 }, t))
@@ -527,7 +553,7 @@ impl<'a> Resolver<'a> {
     /// Adjusts for the spoken town, the channel's area, cross streets and recent activity nearby.
     fn context(&self, c: &mut Cand, m: &LocationMention, crosses: &[Cross]) {
         let mut is_elsewhere = None;
-        if let Some(city) = m.city.as_deref().filter(|c| !c.trim().is_empty()) {
+        if let Some(city) = m.city.as_deref().filter(|c| !c.trim().is_empty() && !is_road_only(m, c, &self.q.transcript)) {
             match self.town(city) {
                 Some(t) => {
                     let d = if t.rings.is_empty() { (plane::dist(c.at, t.at) - 1500.0).max(0.0) } else { plane::dist_to_area(c.at, &t.rings) };
@@ -536,6 +562,8 @@ impl<'a> Resolver<'a> {
                     c.reasons.push(if d < 800.0 { format!("it is in {}, as said", t.name) } else { format!("it is {:.0} km from {}, which was said", (d / 1000.0).max(1.0), t.name) });
                 }
                 None if self.ix.towns.is_empty() => {}
+                // "Hartford, Pike" and "Harbor Boulevard, West" were cut in two; nobody lives in a town called West.
+                None if is_no_town(city) => {}
                 None => is_elsewhere = Some(city.trim()),
             }
         } else if let Some(t) = Some(self.q.area.as_str()).filter(|a| !a.trim().is_empty() && !a.to_lowercase().contains("county")).and_then(|a| self.town(a)) {
@@ -597,7 +625,9 @@ impl<'a> Resolver<'a> {
         }
         // A cross street where it should be outweighs a word that was taken for a town.
         if let Some(city) = is_elsewhere {
-            c.score *= 0.55;
+            // Between an address that is here word for word and its cross street, it is more likely a word that was misheard.
+            let is_read_out = !m.cross_streets.is_empty() && c.like.is_some_and(|l| l >= EXACT) && matches!(c.method, GeoMethod::AddressPoint | GeoMethod::AddressRange);
+            c.score *= if is_read_out { 0.62 } else { 0.55 };
             c.reasons.push(format!("“{city}” isn't in the covered area"));
         }
         let near = self.q.near.iter().map(|(lat, lon, w)| w.clamp(0.0, 1.0) * (-plane::dist(c.at, (*lat, *lon)) / 2500.0).exp()).fold(0.0, f64::max);
@@ -624,13 +654,22 @@ impl<'a> Resolver<'a> {
             .map(|(lo, hi, _)| format!("but {} has no {n} (numbers run {lo} to {hi})", road.label)))
     }
 
+    /// "Hartford, Tillery Parkway": a pause was written into the name of the Hartford Tillery Parkway.
+    fn whole_name(&self, said: String) -> String {
+        let text = &self.q.transcript;
+        let before = text.match_indices(said.as_str()).filter_map(|(at, _)| text[..at].trim_end().strip_suffix(',')?.rsplit(|c: char| !c.is_alphabetic()).next()).find(|w| !w.is_empty());
+        let Some(whole) = before.map(|w| format!("{w} {said}")) else { return said };
+        let is_known = |s: &str, like: f64| self.streets(s).iter().any(|m| m.like >= like && m.alias_of.is_none());
+        if !is_known(&said, EXACT) && is_known(&whole, WHOLE_NAME) { whole } else { said }
+    }
+
     pub fn run(&self) -> Result<Vec<Cand>> {
         let m = &self.q.mention;
         let text = |o: &Option<String>| o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let (street, place) = (text(&m.street), text(&m.place));
         // "7400 WI" is Wisconsin Avenue, where there is one.
-        let street = street.map(|s| street::state_street(&s).filter(|full| self.streets(full).iter().any(|x| x.like >= EXACT)).unwrap_or(s));
-        let crosses: Vec<String> = m.cross_streets.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+        let street = street.map(|s| street::state_street(&s).filter(|full| self.streets(full).iter().any(|x| x.like >= EXACT)).unwrap_or(s)).map(|s| self.whole_name(s));
+        let crosses: Vec<String> = m.cross_streets.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).map(|c| self.whole_name(c)).collect();
         let said = m.house_number.as_deref().and_then(words::house_number).map(i64::from);
         let number = said.filter(|n| *n < NO_SUCH_NUMBER);
         let streets = street.as_deref().map(|s| self.streets(s)).unwrap_or_default();
@@ -729,6 +768,9 @@ impl<'a> Resolver<'a> {
         if let (Some(n), Some(s), false) = (number.filter(|_| !m.is_block), &street, strong(&found)) {
             self.look_around(&mut found, s, n, &crosses, &streets)?;
         }
+        if let (Some(_), [cross]) = (number, &crosses[..]) && found.iter().all(|c| c.score < FOUND) && streets.first().is_none_or(|s| s.like < EXACT) {
+            found.extend(self.cross_only(cross, m)?);
+        }
         if found.is_empty() && let Some(t) = m.city.as_deref().and_then(|c| self.town(c)) {
             found.push(Cand { at: t.at, label: t.name.clone(), score: 0.3, radius: 3000.0, method: GeoMethod::Area, reasons: vec![format!("only {} was given", t.name)], alike: None, like: None, is_same_name: false });
         }
@@ -792,11 +834,14 @@ impl<'a> Resolver<'a> {
         let mut reasons = first.reasons.clone();
         let mut confidence = first.score;
         // The corner of the street and its cross street, a few houses on, is no other place.
-        let is_same_street = |c: &Cand| c.method == GeoMethod::Intersection && first.like.is_some() && plane::dist(c.at, first.at) < 1000.0 && c.label.split(" & ").any(|s| first.label.ends_with(s));
-        // "Maple Leaf Dr" and "Mapleleaf Dr", next to each other on the map: one street, listed twice.
-        let letters = |c: &Cand| c.label.split(',').next().unwrap_or("").chars().filter(|x| x.is_alphanumeric()).collect::<String>().to_lowercase();
+        let is_same_street = |c: &Cand| c.method == GeoMethod::Intersection && first.method != GeoMethod::Intersection && first.like.is_some() && plane::dist(c.at, first.at) < 1000.0 && c.label.split(" & ").any(|s| first.label.ends_with(s));
+        // "Maple Leaf Dr" and "Mapleleaf Drive", next to each other on the map: one street, listed twice.
+        let letters = |c: &Cand| words::tokens(c.label.split(',').next().unwrap_or("")).into_iter().map(|w| street::kind_of(&w).map_or(w, str::to_string)).collect::<String>();
         let is_listed_twice = |c: &Cand| letters(c) == letters(&first) && plane::dist(c.at, first.at) < LISTED_TWICE_M;
-        if let Some(second) = distinct.iter().skip(1).find(|c| !is_same_street(c) && !is_listed_twice(c)) {
+        // Two divided highways meet in several spots, ramps and all, and it is one interchange. The pin says how wide.
+        let is_same_corner = |c: &Cand| first.method == GeoMethod::Intersection && c.method == GeoMethod::Intersection && letters(c) == letters(&first) && plane::dist(c.at, first.at) < SAME_INTERCHANGE_M;
+        let radius = distinct.iter().filter(|c| is_same_corner(c)).map(|c| plane::dist(c.at, first.at)).fold(first.radius, f64::max);
+        if let Some(second) = distinct.iter().skip(1).find(|c| !is_same_street(c) && !is_listed_twice(c) && !is_same_corner(c)) {
             let rival = (second.score / first.score).clamp(0.0, 1.0);
             confidence *= 1.0 - 0.5 * rival.powi(8);
             // Two real places far apart and nothing to choose between them: a suggestion, however exact each one is.
@@ -808,7 +853,7 @@ impl<'a> Resolver<'a> {
             }
         }
         Some(Placement {
-            lat: round(first.at.0), lon: round(first.at.1), label: label(&first), confidence: (confidence * 100.0).round() / 100.0, radius_m: first.radius.round(),
+            lat: round(first.at.0), lon: round(first.at.1), label: label(&first), confidence: (confidence * 100.0).round() / 100.0, radius_m: radius.round(),
             method: first.method, provider: provider.into(), reasons,
             alternatives: distinct[1..].iter().take(4).map(|c| PlacementAlt { lat: round(c.at.0), lon: round(c.at.1), label: label(c), confidence: (c.score * 100.0).round() / 100.0 }).collect(),
         })
@@ -838,6 +883,23 @@ fn clusters(pts: &[Pt], reach: f64) -> Vec<(Pt, f64)> {
         let mid = (g.iter().map(|p| p.0).sum::<f64>() / n, g.iter().map(|p| p.1).sum::<f64>() / n);
         (mid, g.iter().map(|p| plane::dist(mid, *p)).fold(0.0, f64::max))
     }).collect()
+}
+
+/// A type of street or a direction, alone.
+fn is_no_town(city: &str) -> bool {
+    let w = city.trim().to_lowercase();
+    street::kind_of(&w).is_some() || matches!(w.as_str(), "north" | "south" | "east" | "west" | "northeast" | "northwest" | "southeast" | "southwest")
+}
+
+/// "7332 Hartford Head Highway" says nothing of the town of Hartford Head, unless it is named apart from the road too.
+fn is_road_only(m: &LocationMention, city: &str, transcript: &str) -> bool {
+    let plain = |s: &str| format!(" {} ", words::tokens(s).join(" "));
+    let city = plain(city);
+    let roads: Vec<String> = m.street.iter().chain(&m.cross_streets).map(|r| plain(r)).filter(|r| r.contains(&city) && *r != city).collect();
+    let rest = roads.iter().fold(plain(transcript), |t, r| t.replace(r.as_str(), "  "));
+    // Written "Hwy" once and "Highway" the next time, it is a road still.
+    let is_apart = rest.match_indices(&city).any(|(at, c)| rest[at + c.len()..].split_whitespace().next().is_none_or(|w| street::kind_of(w).is_none()));
+    !roads.is_empty() && !is_apart
 }
 
 fn crosses(a: &[Pt], b: &[Pt]) -> bool {

@@ -21,7 +21,7 @@ export const settingLabels: Record<string, string[]> = {
 /** Labels that only show inside something the person first adds, opens or switches on. Their page is found by its own words. */
 export const nestedLabels = new Set([
   'How far back', 'Or a link to one', 'Address the trainer uses', 'Your own', 'At what time', 'Make sure corrections without asking',
-  'API key', 'Access token', 'Address', 'Folder', 'Its web address', 'RdioScanner URL', 'Server', 'System name', 'The same, to copy', 'Trunk Recorder Pro', 'Try it first', 'URL', 'Model', 'Name', 'Password', 'They', 'New key', 'Send a test',
+  'API key', 'API token', 'Access token', 'Address', 'Folder', 'Its web address', 'RdioScanner URL', 'SDRTrunk', 'Server', 'System name', 'The same, to copy', 'Trunk Recorder Pro', 'Try it first', 'URL', 'Model', 'Name', 'Password', 'They', 'New key', 'Send a test',
   'Any of these words is said', 'Close to a place', 'How serious', 'Only when an emergency button is pressed', 'Only with a pager tone', 'Play a sound on open pages', 'Quiet time between alerts, in minutes', 'Talkgroup', 'Units',
   'And always these', 'Post to this channel', 'Feed name', 'Channel', 'Channel ID', 'Post', 'Only when these words are said', 'Least serious to post', 'Stream name', 'Stream address',
   'For this service', 'Keep their audio for, in days', 'Server address', 'Region', 'Bucket', 'Folder in the bucket', 'Access key', 'Secret key', 'Test these places', 'Quality', 'Archive folder', 'Kind of file', 'Which calls', 'From', 'Until', 'Only these talkgroups', 'Only this service', 'Only this kind of call',

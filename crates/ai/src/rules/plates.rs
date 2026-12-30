@@ -1,0 +1,198 @@
+//! Licence plates read out over the air: "Texas tag X-ray William Frank 2307". Read in the same letters as callsigns, so whatever
+//! is part of one is no unit. web/src/lib/plates.ts reads them the same way to show them; both are held to tests/data/plates.json.
+
+use regex::Regex;
+use std::{ops::Range, sync::LazyLock};
+
+const LETTERS: &[&str] = &[
+    "adam", "alpha", "boy", "bobby", "baker", "bravo", "charles", "charlie", "david", "delta", "edward", "echo", "frank", "foxtrot", "george", "golf", "henry", "harry", "hotel", "ida", "india", "john", "juliet",
+    "king", "kilo", "lincoln", "lima", "mary", "mike", "nora", "nancy", "november", "ocean", "oscar", "paul", "peter", "papa", "queen", "quebec", "robert", "romeo", "sam", "sierra", "tom", "tango", "union",
+    "uniform", "victor", "william", "whiskey", "xray", "young", "yankee", "zebra", "zulu",
+];
+const DIGITS: &[&str] = &["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+/// Sides of a building and grades of a call are read out in these, never a plate by themselves.
+const SIDES: &[&str] = &["alpha", "bravo", "charlie", "delta", "echo"];
+const STATES: &[&str] = &[
+    "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana",
+    "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico", "new york", "north carolina",
+    "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia", "washington", "west virginia",
+    "wisconsin", "wyoming", "dc", "district of columbia",
+];
+/// How many words after "tag" a plate may still start.
+const NEAR: usize = 8;
+const LONGEST: usize = 8;
+
+/// Shapes no unit has: two letters or more with four digits, or three letters with three.
+static PLAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\d?[A-Z]{2}\d{4}|[A-Z]{3}\d{3,4}|\d[A-Z]{2}\d{3}[A-Z])$").expect("regex"));
+static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9]+").expect("regex"));
+static ORDINAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+(?:st|nd|rd|th|s)$").expect("regex"));
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plate {
+    /// Where it stands in the text, in bytes.
+    pub at: Range<usize>,
+    /// As on the plate: "XWF2307".
+    pub text: String,
+    /// The state named along with it.
+    pub state: Option<String>,
+}
+
+struct Word {
+    low: String,
+    at: Range<usize>,
+}
+#[derive(Clone)]
+struct Piece {
+    chars: String,
+    at: Range<usize>,
+    /// Words it took: two for "X ray".
+    words: usize,
+    /// A letter said as a word.
+    is_word: bool,
+    is_side: bool,
+    is_mixed: bool,
+}
+
+fn piece_at(words: &[Word], i: usize) -> Option<Piece> {
+    let w = &words[i];
+    let next = words.get(i + 1);
+    let low = w.low.as_str();
+    let piece = |chars: String| Piece { chars, at: w.at.clone(), words: 1, is_word: false, is_side: SIDES.contains(&low), is_mixed: false };
+    if let Some(ray) = next.filter(|n| low == "x" && n.low == "ray") {
+        return Some(Piece { at: w.at.start..ray.at.end, words: 2, is_word: true, ..piece("X".into()) });
+    }
+    if LETTERS.contains(&low) {
+        return Some(Piece { is_word: true, ..piece(low[..1].to_uppercase()) });
+    }
+    // "Occupied one time" comes right after many a plate.
+    let is_times = next.is_some_and(|n| matches!(n.low.as_str(), "time" | "times"));
+    if let Some(n) = DIGITS.iter().position(|d| *d == low) {
+        return (!is_times).then(|| piece(n.to_string()));
+    }
+    if low.bytes().all(|b| b.is_ascii_digit()) {
+        return (!is_times && low.len() <= 4).then(|| piece(low.into()));
+    }
+    if low.len() == 1 {
+        return (!matches!(low, "a" | "i")).then(|| piece(low.to_uppercase()));
+    }
+    let is_mixed = low.len() <= 7 && low.bytes().any(|b| b.is_ascii_digit()) && !ORDINAL.is_match(low);
+    is_mixed.then(|| Piece { is_mixed, ..piece(low.to_uppercase()) })
+}
+
+fn joined(p: &[Piece]) -> String {
+    p.iter().map(|x| x.chars.as_str()).collect()
+}
+/// Spelled in words: "ALS708" and "SPO2 96" have the shape as well. More numbers after it make it a licence.
+fn is_spelled(run: &[Piece], a: usize, b: usize) -> bool {
+    let words = || run[a..b].iter().filter(|x| x.is_word);
+    words().count() >= 2 && words().any(|x| !x.is_side) && !run.get(b).is_some_and(|x| x.chars.len() >= 3 && x.chars.bytes().take(3).all(|c| c.is_ascii_digit()))
+}
+/// Any other stretch right after "tag", when it is all there is and mixes letters and digits.
+fn is_cued(run: &[Piece]) -> bool {
+    let s = joined(run);
+    let letters = s.bytes().filter(u8::is_ascii_uppercase).count();
+    (5..=7).contains(&s.len()) && s.len() - letters >= 2 && (letters >= 2 || run.iter().any(|x| x.is_mixed))
+}
+
+/// "tag" within a few words before; "Tag Group 8" is a channel, misheard.
+fn cue(words: &[Word], i: usize) -> Option<usize> {
+    let from = i.saturating_sub(NEAR);
+    (from..i).rev().find(|&k| matches!(words[k].low.as_str(), "tag" | "tags" | "plate" | "plates" | "registration" | "registrations") && !(k + 1 < i && words[k + 1].low == "group"))
+}
+
+/// "Maryland tag" or "tag out of Maryland": the state named last before the plate.
+fn state_before(words: &[Word], cue: usize, plate: usize) -> Option<String> {
+    let name = |i: usize, n: usize| words[i..(i + n).min(plate)].iter().map(|w| w.low.as_str()).collect::<Vec<_>>().join(" ");
+    let (i, state) = (cue.saturating_sub(3)..plate).rev().find_map(|i| [3, 2, 1].into_iter().map(|n| name(i, n)).find(|s| STATES.contains(&s.as_str())).map(|s| (i, s)))?;
+    Some(if state == "virginia" && i > 0 && words[i - 1].low == "west" { "west virginia".into() } else { state })
+}
+
+/// A plate somebody types to look it up: "xwf 2307", or the way it's said.
+pub fn typed(text: &str) -> String {
+    let words = split(text);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < words.len() {
+        let Some(p) = piece_at(&words, i) else { return text.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_uppercase() };
+        i += p.words;
+        out += &p.chars;
+    }
+    out
+}
+
+fn split(text: &str) -> Vec<Word> {
+    WORD.find_iter(text).map(|m| Word { low: m.as_str().to_lowercase(), at: m.range() }).collect()
+}
+
+pub fn find(text: &str) -> Vec<Plate> {
+    let words = split(text);
+    let mut out = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        let Some(first) = piece_at(&words, i) else { i += 1; continue };
+        let cue = cue(&words, i);
+        let cued = cue.is_some();
+        let joins = |gap: &str| (1..=3).contains(&gap.len()) && gap.chars().all(|c| c.is_whitespace() || c == ',' || c == '-' || cued && c == '.');
+        let mut next = i + first.words;
+        let mut run = vec![first];
+        while next < words.len() && let Some(p) = piece_at(&words, next).filter(|p| joins(&text[run[run.len() - 1].at.end..p.at.start])) {
+            next += p.words;
+            run.push(p);
+        }
+        let plain = (0..run.len()).find_map(|a| (a + 1..=run.len().min(a + LONGEST)).rev().find(|b| PLAIN.is_match(&joined(&run[a..*b])) && (cued || is_spelled(&run, a, *b))).map(|b| a..b));
+        if let Some(r) = plain.or_else(|| (cued && is_cued(&run)).then_some(0..run.len())) {
+            out.push(Plate { at: run[r.start].at.start..run[r.end - 1].at.end, state: cue.and_then(|c| state_before(&words, c, words.partition_point(|w| w.at.start < run[r.start].at.start))), text: joined(&run[r]) });
+        }
+        i = next;
+    }
+    out
+}
+
+/// "frank 2307" of "x ray william frank 2307": every place these words stand together is in a plate.
+pub fn holds(text: &str, name: &str) -> bool {
+    let (all, part) = (split(text), split(name));
+    let plates = find(text);
+    if part.is_empty() || plates.is_empty() {
+        return false;
+    }
+    let mut stands = all.windows(part.len()).filter(|w| w.iter().zip(&part).all(|(a, b)| a.low == b.low)).peekable();
+    if stands.peek().is_some() {
+        return stands.all(|w| plates.iter().any(|p| p.at.start <= w[0].at.start && w[w.len() - 1].at.end <= p.at.end));
+    }
+    // Written otherwise than it was said, "Henry 0317" for "Henry, 0 3 1 7": it is the end of the plate all the same.
+    let short: Option<String> = (0..part.len()).map(|i| piece_at(&part, i).map(|p| p.chars)).collect();
+    short.is_some_and(|s| s.len() >= 5 && plates.iter().any(|p| p.text.ends_with(&s)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plates_as_read_out() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../tests/data/plates.json")).unwrap();
+        for c in cases {
+            let said = c["said"].as_str().unwrap();
+            let want: Vec<String> = c["plates"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().replace(' ', "")).collect();
+            let found = find(said);
+            assert_eq!(found.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), want, "{said}");
+            assert_eq!(found.first().and_then(|p| p.state.as_deref()), c["state"].as_str(), "{said}");
+        }
+    }
+
+    #[test]
+    fn plates_as_typed() {
+        for (t, want) in [("xwf 4418", "XWF4418"), ("X-ray william Frank 4418", "XWF4418"), ("abc-1234", "ABC1234"), ("4HA5512", "4HA5512"), ("a 12", "A12"), ("", "")] {
+            assert_eq!(typed(t), want);
+        }
+    }
+
+    #[test]
+    fn part_of_a_plate_is_no_unit() {
+        let said = "17500 block on a white Kia, Texas tag x ray william frank 4418";
+        assert!(holds(said, "frank 4418") && holds(said, "Frank 4418"));
+        assert!(holds("registration one Henry Frank, 0 2 1 5", "Frank 0215"));
+        assert!(!holds("Frank 4418 with a tag, x ray william frank 4418", "Frank 4418"), "it is named by itself too");
+        assert!(!holds(said, "Medic 25") && !holds("Frank 12, copy", "Frank 12"));
+    }
+}

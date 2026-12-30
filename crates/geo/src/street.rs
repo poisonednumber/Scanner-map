@@ -110,6 +110,11 @@ impl Street {
         if w.first().is_some_and(|f| f == "the") && w.len() > 1 {
             w.remove(0);
         }
+        // "Northbound Tillery Parkway": the way somebody drives is no part of the road's name.
+        let is_way = |x: &String| matches!(x.as_str(), "northbound" | "southbound" | "eastbound" | "westbound");
+        if !w.iter().all(is_way) {
+            w.retain(|x| !is_way(x));
+        }
         if let Some(s) = grid::street(&w, false) {
             return s;
         }
@@ -248,8 +253,10 @@ mod tests {
         assert_eq!(p("North Avenue"), ("north".into(), "ave", ""));
         assert_eq!(p("Blue Valley Dr"), ("blue valley".into(), "dr", ""));
         assert_eq!(p("The Parkway"), ("parkway".into(), "", ""));
+        assert_eq!(p("Northbound, Tillery Valley Parkway"), p("Tillery Valley Parkway"));
+        assert_eq!(p("Northbound"), ("northbound".into(), "", ""));
         for (s, want) in [("I- 270", ("i", "270")), ("Interstate 270", ("i", "270")), ("US Hwy 29", ("us", "29")), ("Route 29", ("", "29")), ("State Rte 97", ("st", "97")),
-            ("Maryland 355", ("st", "355")), ("270", ("", "270")), ("FM 1960", ("fm", "1960")), ("Farm to Market Road 1960", ("fm", "1960")), ("two seventy", ("", "270")), ("270 north", ("", "270"))] {
+            ("Maryland 355", ("st", "355")), ("270", ("", "270")), ("FM 1960", ("fm", "1960")), ("Farm to Market Road 1960", ("fm", "1960")), ("two seventy", ("", "270")), ("270 north", ("", "270")), ("Northbound 95", ("", "95")), ("southbound I-270", ("i", "270"))] {
             let r = Street::parse(s).route;
             assert_eq!(r, Some((want.0, want.1.to_string())), "{s}");
         }

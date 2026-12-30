@@ -66,6 +66,7 @@ pub fn find(t: &Text) -> Vec<Found> {
     let mut out: Vec<Found> = vec![];
     let mut i = 0;
     let channels = super::channel_ranges(t.src);
+    let plates = super::plates::find(t.src);
     while i < t.toks.len() {
         // "respond on 7 Alpha 1" is a channel, "Box Area 321" a district.
         if channels.iter().any(|c| c.contains(&t.toks[i].start)) || i > 0 && t.low(i - 1) == "box" {
@@ -73,6 +74,10 @@ pub fn find(t: &Text) -> Vec<Found> {
             continue;
         }
         // Licence plates are read out in the same phonetic letters.
+        if plates.iter().any(|p| p.at.contains(&t.toks[i].start)) {
+            i += 1;
+            continue;
+        }
         if (i.saturating_sub(4)..i).any(|k| matches!(t.low(k), "tag" | "tags" | "plate" | "plates" | "registration" | "vin" | "license")) {
             i += 1;
             continue;
@@ -104,7 +109,9 @@ pub fn find(t: &Text) -> Vec<Found> {
 
 /// "Fox 31, Fox 34, ...": departments have names of their own. Only when it opens the transmission, alone or in a row.
 fn own_callsign(t: &Text, i: usize) -> bool {
-    const OTHER: &[&str] = &["tac", "channel", "box", "route", "exit", "station", "apartment", "priority", "code", "number", "signal", "category", "building", "room", "floor", "zone", "beat", "level", "sector", "stage", "interstate", "highway", "maryland", "mile", "copy", "at", "about", "time", "its", "for", "and", "only", "case", "tag", "attention", "okay", "ok", "yeah", "yes", "received", "the", "on", "phase", "group", "door", "gate", "suite", "marker", "investigation", "page", "call", "service", "alarm", "bed"];
+    const OTHER: &[&str] = &["tac", "channel", "box", "route", "exit", "station", "apartment", "priority", "code", "number", "signal", "category", "building", "room", "floor", "zone", "beat", "level", "sector", "stage", "interstate", "highway", "maryland", "mile", "copy", "at", "about", "time", "its", "for", "and", "only", "case", "tag", "attention", "okay", "ok", "yeah", "yes", "received", "the", "on", "phase", "group", "door", "gate", "suite", "marker", "investigation", "page", "call", "service", "alarm", "bed",
+        "you", "youre", "they", "theyre", "she", "shes", "hes", "were", "well", "thats", "from", "over", "under", "through", "after", "before", "until", "with", "how", "why", "what", "when", "where", "who", "try", "turn", "make", "clear", "straight", "negative", "affirmative", "order", "doing", "not", "are", "was", "have", "got", "more", "another", "last", "next", "both", "also", "just", "still", "here", "there", "that", "this",
+        "january", "february", "march", "april", "june", "july", "august", "september", "october", "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
     let named = |k: usize| t.toks[k].cap && t.low(k).len() >= 3 && t.low(k).bytes().all(|b| b.is_ascii_lowercase()) && !OTHER.contains(&t.low(k)) && !t.is_number(k) && sm_geo::street::kind_of(t.low(k)).is_none()
         && t.low(k + 1).len() <= 3 && t.low(k + 1).bytes().all(|b| b.is_ascii_digit()) && t.toks.get(k + 1).is_some_and(|n| n.stop > 0);
     i.is_multiple_of(2) && i <= 6 && (0..=i).step_by(2).all(named)
@@ -184,9 +191,14 @@ mod tests {
             ("8630 Fenton Street unit 204", vec![]),
             ("Fox 31, Fox 34, respond to Main Street", vec!["Fox 31", "Fox 34"]),
             ("EMS 2, copy", vec!["EMS 2"]),
+            ("You're 25, copy", vec![]),
+            ("How 16.", vec![]),
+            ("June 4, copy.", vec![]),
             ("Exit 31, the ramp", vec![]),
             ("3380 S.W. B. Hartford, Unit 214, Building A, Cross St. Tillery Court", vec![]),
             ("Mike is at the station", vec![]),
+            ("Baker 9, on a white Kia, George Henry 0317, and Henry 12 is with me", vec!["Baker 9", "Henry 12"]),
+            ("Tag on a black, let's see, x ray William Frank 4418", vec![]),
             ("Ambulance 703, Bravo, Response 7, Alpha 1, Box Air 321", vec!["Ambulance 703B"]),
             ("chest pain, ALS1, ALS708, Ambulance 708, Bravo, respond", vec!["ALS 708", "Ambulance 708B"]),
             ("Engine 723, nothing evident, Alpha Bravo Charlie. Engine 723, Bravo side", vec!["Engine 723", "Engine 723"]),

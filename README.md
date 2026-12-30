@@ -22,7 +22,7 @@
 Scanner Map listens to your radio recorder, writes down what was said, works out where it happened, and shows it as it unfolds: pins on a map,
 a dispatch board with incidents and units, alerts on your phone, and Discord. It's one program that runs on your own computer, with nothing else to install on Windows and Linux.
 
-> **Version 3 is a complete rewrite, and it's in beta.** [What's new in beta 6](docs/releases/3.0.0-beta.6.md). It has mostly been used on Windows with an NVIDIA card. Linux, macOS, Docker, and AMD and Intel
+> **Version 3 is a complete rewrite, and it's in beta.** [What's new in beta 7](docs/releases/3.0.0-beta.7.md). It has mostly been used on Windows with an NVIDIA card. Linux, macOS, Docker, and AMD and Intel
 > graphics are new, so please tell us how it goes, on [Discord](https://discord.gg/X7vej75zZy) or under [issues](https://github.com/poisonednumber/Scanner-map/issues).
 
 ## Install
@@ -71,7 +71,7 @@ Put it on a spare monitor. It flies to new incidents, shows who is saying what, 
 
 ### In your pocket
 
-Add it to your phone's home screen like an app, listen live, and get alerts for a keyword, a talkgroup, a kind of call, or anything near home.
+Add it to your phone's home screen like an app, hear people as they speak, and get alerts for a keyword, a talkgroup, a kind of call, or anything near home.
 <p align="center"><img src="docs/images/phone.webp" width="780" alt="Map, incident board and live listening on a phone"></p>
 
 ### What's going on near me?
@@ -113,6 +113,8 @@ Ten looks, from a printed road map to a 1983 dispatch terminal, Windows 95, and 
 
 ### And also
 
+- **Live from your recorder:** with Trunk Recorder Pro or SDRTrunk 2 you hear people while they talk and see who is on the air. Other recorders play each finished call.
+- **License plates:** read out on the radio, shown as plates, and linked to earlier incidents with the same one.
 - **Discord:** conversations with each talker apart and links to the audio, incidents with a map picture, a channel for every talkgroup sorted by county or service, summaries, live audio in a voice channel, commands.
 - **Speech to text that shares the work:** run several transcribers side by side, or spread them over more than one computer. A helper can work all the time, or only when calls start to wait.
 - **AI with a backup:** when the main one is off, the next one takes over. With none at all, built-in rules do the job.
@@ -197,8 +199,9 @@ an unsure place stays a suggestion until you say otherwise. **Insights** shows h
 
 | Recorder | What to do |
 |---|---|
-| **SDRTrunk** | Streaming > New > *Rdio Scanner*. Paste the address and key and give it a system ID. Then add your talkgroups to the stream under its *Aliases* tab, or nothing is sent. |
-| **Trunk Recorder Pro** | Enter its address in Scanner Map. Nothing to change on the recorder. Talkgroup and unit names come along. |
+| **SDRTrunk 2** | Switch on its web server, make an API token there, and enter both in Scanner Map. Calls, live sound and who is talking come along. |
+| **SDRTrunk 1** | Streaming > New > *Rdio Scanner*. Paste the address and key and give it a system ID. Then add your talkgroups to the stream under its *Aliases* tab, or nothing is sent. |
+| **Trunk Recorder Pro** | Enter its address in Scanner Map. Nothing to change on the recorder. Talkgroup and unit names come along, and so do live sound and who is talking. |
 | **Trunk Recorder** | Use its `rdioscanner_uploader` plugin with Scanner Map's address and key. |
 | **Anything that uploads to Rdio Scanner** | The same address and key. |
 | **A folder of recordings** | Add the folder in Settings > Recorders. |

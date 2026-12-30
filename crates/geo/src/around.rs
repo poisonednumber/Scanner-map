@@ -20,6 +20,9 @@ const CLOSE: f32 = 0.66;
 const BOTH: f32 = 0.8;
 const WORD_FOR_WORD: f32 = 0.97;
 const NEARLY: f32 = 0.6;
+/// Not quite that close, but still ten times as often right as it happens by chance: worth a careful pin.
+const CROSS_CLOSE: f32 = 0.75;
+const BOTH_CLOSE: f32 = 0.735;
 /// The same where the crews usually go.
 const BOTH_ON_BEAT: f32 = 0.74;
 /// By how much the best pair has to stand out.
@@ -133,7 +136,8 @@ impl Resolver<'_> {
             let is_sure = is_mapped && !exists && like.min(x) >= CLOSE && both >= enough;
             // The cross street word for word, and beside it one street with this long number that sounds roughly like it.
             let is_beside = is_mapped && !exists && n >= LONG_NUMBER && x >= WORD_FOR_WORD && like >= NEARLY;
-            let score = if is_sure { (0.7 + f64::from(both - enough)).min(0.88) } else if is_beside { 0.6 } else { TOSS_UP * f64::from(both) };
+            let is_likely = is_mapped && !exists && like >= NEARLY && x >= CROSS_CLOSE && both >= BOTH_CLOSE;
+            let score = if is_sure { (0.7 + f64::from(both - enough)).min(0.88) } else if is_beside || is_likely { 0.6 } else { TOSS_UP * f64::from(both) };
             hits.push((both, Cand { at, label, score, radius: if is_mapped { 30.0 } else { 80.0 }, method: if is_mapped { GeoMethod::AddressPoint } else { GeoMethod::AddressRange }, reasons, alike: None, like: None, is_same_name: false }));
         }
         hits.sort_by(|a, b| b.0.total_cmp(&a.0));

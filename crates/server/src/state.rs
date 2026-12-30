@@ -35,6 +35,10 @@ pub struct AppInner {
     /// Links to recordings on Discord.
     pub clips: (crate::clip::Key, crate::clip::Ready),
     pub problems: crate::problems::Board,
+    /// What the recorders tell of this moment, and that with our names.
+    pub air: Arc<sm_core::air::Air>,
+    pub on_air: crate::air::Desk,
+    pub recorders: crate::recorders::Newest,
     pub throttle: crate::auth::Throttle,
     pub checkup: crate::checkup::Desk,
     pub moving: crate::moving::Desk,

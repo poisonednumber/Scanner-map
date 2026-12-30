@@ -15,24 +15,37 @@ pub fn is_number_word(w: &str) -> bool {
     word_value(w).is_some() || matches!(w, "hundred" | "thousand")
 }
 
+/// Whether the comma at `i` belongs to a number: "12,402", or "13,00012" the way speech to text writes thirteen thousand twelve.
+pub fn joins_thousands(b: &[u8], i: usize) -> bool {
+    let digits = |from: usize| b[from.min(b.len())..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let after = digits(i + 1);
+    let before = b[..i].iter().rev().take_while(|c| c.is_ascii_digit()).count();
+    b[i] == b',' && before > 0 && (after == 3 || (4..=6).contains(&after) && before <= 2 && b[i + 1..].starts_with(b"000"))
+}
+
+/// "13,00012" -> "13012"; any other number just loses its commas.
+pub fn without_commas(w: &str) -> String {
+    match w.split_once(",000") {
+        Some((thousands, rest)) if !rest.is_empty() && rest.len() <= 3 && [thousands, rest].iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())) => format!("{thousands}{rest:0>3}"),
+        _ => w.replace(',', ""),
+    }
+}
+
 /// Lowercase words and digit runs; hyphens, commas between words and other punctuation separate. "12,402" stays one token.
 pub fn tokens(text: &str) -> Vec<String> {
-    let chars: Vec<char> = text.to_lowercase().chars().collect();
+    let text = text.to_lowercase();
     let (mut out, mut cur) = (vec![], String::new());
-    for (i, &c) in chars.iter().enumerate() {
-        let digit_at = |j: usize| chars.get(j).is_some_and(|c| c.is_ascii_digit());
-        // A thousands comma has exactly three digits after it.
-        let thousands = c == ',' && i > 0 && digit_at(i - 1) && digit_at(i + 1) && digit_at(i + 2) && digit_at(i + 3) && !digit_at(i + 4);
-        if c.is_alphanumeric() {
+    for (i, c) in text.char_indices() {
+        if c.is_alphanumeric() || joins_thousands(text.as_bytes(), i) {
             cur.push(c);
-        } else if c == '\'' || c == '’' || thousands {
+        } else if c == '\'' || c == '’' {
             continue;
         } else if !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
+            out.push(without_commas(&std::mem::take(&mut cur)));
         }
     }
     if !cur.is_empty() {
-        out.push(cur);
+        out.push(without_commas(&cur));
     }
     out
 }
@@ -49,6 +62,13 @@ pub fn read_number(words: &[String]) -> Option<(String, usize)> {
         let w = words[i].as_str();
         let next_hundred = words.get(i + 1).is_some_and(|n| n == "hundred");
         if !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) {
+            // "19000 310" is nineteen thousand three hundred ten.
+            if let [(g, Open::No)] = &mut groups[..] && *g >= 10_000 && *g % 1000 == 0 && w.len() <= 3 {
+                *g += w.parse::<u32>().unwrap_or(0);
+                i += 1;
+                used = i;
+                continue;
+            }
             let have: usize = groups.iter().map(|g| g.0.to_string().len()).sum();
             if have + w.len() > 6 {
                 break;
@@ -154,6 +174,7 @@ mod tests {
             ("twelve oh five", 1205), ("eleven thousand two hundred", 11200), ("five thousand", 5000), ("nine nine zero one", 9901),
             ("one twenty three", 123), ("12,402", 12402), ("1-1-2-0-1", 11201), ("one hundred and twenty", 120), ("eighty six hundred block", 8600),
             ("nineteen", 19), ("eleven thousand two hundred forty five", 11245), ("8 05", 805), ("12402B", 12402),
+            ("13,00012", 13012), ("10,000610", 10610), ("12,0007", 12007), ("19000 310", 19310), ("10,000", 10000), ("5000 12", 500012),
         ] {
             assert_eq!(house_number(said), Some(want), "{said}");
         }

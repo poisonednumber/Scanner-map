@@ -11,8 +11,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every app that is given out: phones only ever take a higher number.
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         // Another place can be given for trying an update out before it is public.
         buildConfigField("String", "UPDATES", "\"${System.getenv("SM_ANDROID_UPDATES") ?: "https://github.com/poisonednumber/Scanner-map/releases/latest/download"}\"")
     }

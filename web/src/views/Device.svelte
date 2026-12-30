@@ -34,7 +34,7 @@
     </div>
     {#if ui.choice}<div><button class="btn sm" onclick={() => ui.setTheme(null)}>Use the site's own look</button></div>{:else}<p class="small dim">You're seeing the look chosen for this site.</p>{/if}
     <div class="two">
-      <fieldset><legend>Text size</legend><div class="row wrap">{#each sizes as [id, name] (id)}<button class="btn" aria-pressed={ui.look.size === id} onclick={() => ui.setLook({ size: id })}>{name}</button>{/each}</div></fieldset>
+      <fieldset><legend>Size</legend><div class="row wrap">{#each sizes as [id, name] (id)}<button class="btn" aria-pressed={ui.look.size === id} onclick={() => ui.setLook({ size: id })}>{name}</button>{/each}</div></fieldset>
       <fieldset><legend>Spacing</legend><div class="row wrap">{#each densities as [id, name] (id)}<button class="btn" aria-pressed={ui.look.density === id} onclick={() => ui.setLook({ density: id })}>{name}</button>{/each}</div></fieldset>
     </div>
   </section>

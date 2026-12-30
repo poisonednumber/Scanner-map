@@ -28,7 +28,8 @@ impl<'a> Text<'a> {
             let raw = &src[s..e];
             let low = raw.to_lowercase().replace('’', "'");
             // "Ladder 3's on scene"
-            let low = low.strip_suffix("'s").filter(|n| n.bytes().all(|b| b.is_ascii_digit())).unwrap_or(&low).replace(['\'', ','], "");
+            let low = low.strip_suffix("'s").filter(|n| n.bytes().all(|b| b.is_ascii_digit())).unwrap_or(&low).replace('\'', "");
+            let low = words::without_commas(&low);
             if !low.is_empty() {
                 toks.push(Tok { low, start: s, end: e, cap: raw.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()), stop: 0, hyphen: false });
             }
@@ -36,8 +37,7 @@ impl<'a> Text<'a> {
         let bytes = src.as_bytes();
         let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
         for (i, c) in src.char_indices() {
-            let thousands = c == ',' && i > 0 && digit(i - 1) && digit(i + 1) && digit(i + 2) && digit(i + 3) && !digit(i + 4);
-            if c.is_alphanumeric() || matches!(c, '\'' | '’') || thousands {
+            if c.is_alphanumeric() || matches!(c, '\'' | '’') || words::joins_thousands(bytes, i) {
                 start.get_or_insert(i);
                 continue;
             }

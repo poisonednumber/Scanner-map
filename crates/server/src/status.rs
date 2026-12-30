@@ -52,6 +52,7 @@ async fn status(State(app): S, _: Setup) -> ApiResult<Value> {
         "version": env!("CARGO_PKG_VERSION"), "uptimeS": (now_ms() - app.started_at) / 1000, "queue": queue,
         "speech": { "state": state, "detail": detail, "avgRatio": n.speech_ratio }, "ai": ai, "engines": engines, "geo": geo,
         "db": { "bytes": db_bytes, "calls": n.calls }, "audio": { "bytes": n.audio_bytes, "files": n.audio_files }, "disk": { "freeBytes": free }, "problems": problems, "signal": n.signal,
+        "recorders": app.air.health().into_iter().map(|(name, health)| json!({ "name": name, "health": health })).collect::<Vec<_>>(),
     })))
 }
 
@@ -68,10 +69,11 @@ async fn sources(State(app): S, _: Setup) -> ApiResult<Value> {
     let hour = now_ms() - 3_600_000;
     let mut list = app.hub.source_states();
     // Recorders that upload to us have no connection to show, so what they sent tells.
+    let linked = list.iter().any(|s| s.kind == "sdrtrunk");
     let uploads = app.db.read_async(move |c| {
         let mut q = c.prepare_cached("SELECT s.name,c.kind,MAX(c.received_at),SUM(c.received_at>?1) FROM calls c JOIN systems s ON s.id=c.system_id
-            WHERE c.received_at>?1-604800000 AND c.kind NOT IN ('trunk_recorder_pro','folder') GROUP BY s.id,c.kind ORDER BY 3 DESC")?;
-        Ok(q.query_map([hour], |r| {
+            WHERE c.received_at>?1-604800000 AND c.kind NOT IN ('trunk_recorder_pro','folder') AND NOT (c.kind='sdrtrunk' AND ?2) GROUP BY s.id,c.kind ORDER BY 3 DESC")?;
+        Ok(q.query_map(rusqlite::params![hour, linked], |r| {
             let (kind, last, n): (String, i64, i64) = (r.get(1)?, r.get(2)?, r.get(3)?);
             let live = now_ms() - last < 900_000;
             Ok(SourceView { name: r.get(0)?, state: if live { "live" } else { "idle" }.into(), detail: String::new(), last_call_at: Some(last), calls_hour: n,

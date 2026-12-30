@@ -113,6 +113,8 @@ impl Default for Web {
 pub struct Ingest {
     /// Trunk Recorder Pro recorders to connect to; nothing to set up on their side.
     pub trunk_recorder_pro: Vec<TrpSource>,
+    /// SDRTrunk 2 with its web server on.
+    pub sdrtrunk: Vec<TrpSource>,
     /// Folders to watch for audio with Trunk Recorder JSON beside it, or SDRTrunk file names.
     pub folders: Vec<FolderSource>,
     /// The same talkgroup within this time and nearly the same length is one call heard twice.
@@ -123,7 +125,7 @@ pub struct Ingest {
 }
 impl Default for Ingest {
     fn default() -> Self {
-        Self { trunk_recorder_pro: vec![], folders: vec![], dedupe_window_ms: 2500, min_duration_ms: 400, live_max_age_min: 10 }
+        Self { trunk_recorder_pro: vec![], sdrtrunk: vec![], folders: vec![], dedupe_window_ms: 2500, min_duration_ms: 400, live_max_age_min: 10 }
     }
 }
 
@@ -612,7 +614,7 @@ pub const SECRET_MASK: &str = "••••••••";
 impl Config {
     fn secrets(&mut self) -> Vec<&mut String> {
         let mut all = vec![&mut self.speech.api_key, &mut self.ai.api_key, &mut self.geo.google_key, &mut self.geo.locationiq_key, &mut self.notify.discord.bot_token, &mut self.storage.s3.secret_key, &mut self.storage.old_s3.secret_key, &mut self.remote.token];
-        all.extend(self.ingest.trunk_recorder_pro.iter_mut().map(|s| &mut s.token));
+        all.extend(self.ingest.trunk_recorder_pro.iter_mut().chain(&mut self.ingest.sdrtrunk).map(|s| &mut s.token));
         all.extend(self.notify.channels.iter_mut().map(|c| &mut c.token));
         all.extend(self.speech.helpers.iter_mut().map(|h| &mut h.api_key));
         all.extend(self.ai.backups.iter_mut().map(|b| &mut b.api_key));
@@ -646,6 +648,9 @@ impl Config {
         restore(&mut self.remote.token, Some(&stored.remote.token));
         for s in &mut self.ingest.trunk_recorder_pro {
             restore(&mut s.token, stored.ingest.trunk_recorder_pro.iter().find(|o| o.url == s.url).map(|o| &o.token));
+        }
+        for s in &mut self.ingest.sdrtrunk {
+            restore(&mut s.token, stored.ingest.sdrtrunk.iter().find(|o| o.url == s.url).map(|o| &o.token));
         }
         for b in &mut self.ai.backups {
             restore(&mut b.api_key, stored.ai.backups.iter().find(|o| (&o.provider, &o.url) == (&b.provider, &b.url)).map(|o| &o.api_key));
@@ -746,11 +751,13 @@ mod tests {
         stored.storage.s3.secret_key = "s".into();
         stored.remote.token = "t".into();
         stored.ingest.trunk_recorder_pro = vec![trp("a", "ta"), trp("b", "tb")];
+        stored.ingest.sdrtrunk = vec![trp("a", "tc")];
         let mut sent = stored.masked();
-        assert!(!serde_json::to_string(&sent).unwrap().contains("ta\""));
+        assert!(["ta\"", "tc\""].iter().all(|t| !serde_json::to_string(&sent).unwrap().contains(t)));
         sent.ingest.trunk_recorder_pro.remove(0);
         let back = sent.unmasked(&stored);
         assert_eq!((&*back.ai.api_key, &*back.storage.s3.secret_key, &*back.remote.token), ("k", "s", "t"));
         assert_eq!(back.ingest.trunk_recorder_pro, vec![trp("b", "tb")]);
+        assert_eq!(back.ingest.sdrtrunk, vec![trp("a", "tc")]);
     }
 }

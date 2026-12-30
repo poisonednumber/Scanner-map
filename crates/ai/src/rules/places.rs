@@ -61,6 +61,10 @@ fn street_ending(t: &Text, k: usize, units: &[Found]) -> Option<(usize, usize)> 
             from -= 1;
             break;
         }
+        // "Rescue Local Hartford Drive": what kind of alarm it is, not a name.
+        if p.low == "local" && from < k {
+            break;
+        }
         // "Cross St. Hartford Court": the "St." belongs to "cross".
         if matches!(p.low.as_str(), "st" | "street") && from > 1 && t.low(from - 2) == "cross" {
             break;
@@ -324,15 +328,24 @@ pub fn find(t: &Text, units: &[Found], area: &str) -> Vec<Spot> {
             }
         };
         // "The outer loop before Exit Road": beside a highway these say where, elsewhere they're just talk.
-        let is_highway = route(t, w.to - 1).or_else(|| route(t, w.from)).is_some_and(|r| r.1 == w.to);
-        let beside = |k: usize| (is_highway && matches!(t.low(k), "before" | "past" | "after") && t.toks[k - 1].stop == 0 && (ways.iter().any(|x| x.from == k + 1) || bare_name(t, k + 1, units).is_some())).then_some(k + 1);
+        let has_no_number = m.house_number.is_none();
+        let is_highway = route(t, w.to - 1).or_else(|| route(t, w.from)).is_some_and(|r| r.1 == w.to) || matches!(t.low(w.to - 1), "parkway" | "pkwy" | "freeway" | "expressway" | "turnpike" | "beltway");
+        let beside = |k: usize| (is_highway && matches!(t.low(k), "before" | "past" | "after") && match t.toks[k - 1].stop {
+            0 => ways.iter().any(|x| x.from == k + 1) || bare_name(t, k + 1, units).is_some(),
+            // "Tillery Parkway, after Marigold Road": a pause, so only a whole street name.
+            1 => ways.iter().any(|x| x.from == k + 1),
+            _ => false,
+        }).then_some(k + 1);
+        // "Northbound Tillery Parkway, Marigold Road, crash": no house stands on a highway, so the next road is where on it.
+        // A lone "Beltway" is too often something else that was misheard.
+        let follows = |k: usize| (is_highway && has_no_number && t.low(w.from) != "beltway" && k == w.to && t.toks[k - 1].stop == 1 && ways.iter().any(|x| x.from == k && matches!(t.toks[x.to - 1].stop, 1 | 2))).then_some(k);
         // "63rd Avenue, Hartford Road. 63rd Avenue, Hartford Road.": a crossing, read twice.
         if m.house_number.is_none() && to == w.to && let Some(j) = read_twice(t, &ways, i) {
             m.cross_streets.push(name(ways[i + 1].from, ways[i + 1].to));
             used[i + 1..j + 2].fill(true);
             to = ways[i + 1].to;
         }
-        while let Some(next) = joins(to).or_else(|| in_street.filter(|_| to == w.to)).or_else(|| beside(to)).or_else(|| heads(t, to).then(|| joins(to + 1)).flatten()) {
+        while let Some(next) = joins(to).or_else(|| in_street.filter(|_| to == w.to)).or_else(|| beside(to)).or_else(|| follows(to)).or_else(|| heads(t, to).then(|| joins(to + 1)).flatten()) {
             let next = next + usize::from(t.low(next) == "the");
             if let Some(j) = (0..ways.len()).find(|j| !used[*j] && ways[*j].from == next && number_before(t, ways[*j].from).is_none()) {
                 m.cross_streets.push(name(ways[j].from, ways[j].to));

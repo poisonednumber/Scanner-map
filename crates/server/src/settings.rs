@@ -8,7 +8,7 @@ use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sm_core::Config;
-use sm_core::config::{Ai, Discord, NotifyChannel, Speech, TrpSource};
+use sm_core::config::{Ai, Discord, NotifyChannel, Speech};
 use sm_engine::EngineKind;
 use std::time::Duration;
 
@@ -29,7 +29,6 @@ pub(crate) fn routes() -> Router<App> {
         .route("/api/discord/group-by", post(group_channels))
         .route("/api/discord/organize", get(plan_channels).post(organize_channels))
         .route("/api/test/notify", post(test_notify))
-        .route("/api/test/source", post(test_source))
         .route("/api/ai/pause", post(pause_ai))
         .route("/api/ollama", get(ollama))
         .route("/api/alert-rules", get(rules).post(add_rule))
@@ -93,7 +92,7 @@ fn check(c: &Config) -> Result<(), ApiError> {
     if c.web.bind.parse::<std::net::IpAddr>().is_err() {
         return Err(ApiError::bad("The listening address should be an IP address; 0.0.0.0 means all of them."));
     }
-    let urls = [&c.speech.url, &c.ai.url, &c.web.public_url, &c.web.map_style_url].into_iter().chain(c.ingest.trunk_recorder_pro.iter().map(|s| &s.url)).chain(c.notify.channels.iter().map(|n| &n.url)).chain(c.speech.helpers.iter().map(|h| &h.url)).chain(c.ai.backups.iter().map(|b| &b.url));
+    let urls = [&c.speech.url, &c.ai.url, &c.web.public_url, &c.web.map_style_url].into_iter().chain(c.ingest.trunk_recorder_pro.iter().chain(&c.ingest.sdrtrunk).map(|s| &s.url)).chain(c.notify.channels.iter().map(|n| &n.url)).chain(c.speech.helpers.iter().map(|h| &h.url)).chain(c.ai.backups.iter().map(|b| &b.url));
     for u in urls.filter(|u| !u.is_empty()) {
         if !reqwest::Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host()) {
             return Err(ApiError::bad(format!("\"{u}\" isn't a web address. It should start with http:// or https://.")));
@@ -243,17 +242,6 @@ async fn test_notify(State(app): S, _: Setup, Json(n): Json<NotifyChannel>) -> A
     let c = c.unmasked(&app.cfg.get());
     outcome(app.hub.test_channel(&c.notify.channels[0])).await
 }
-/// Asks a Trunk Recorder Pro what it is.
-async fn test_source(State(_): S, _: Setup, Json(s): Json<TrpSource>) -> ApiResult<Value> {
-    outcome(async move {
-        let url = format!("{}/api/version", s.url.trim_end_matches('/'));
-        let v: Value = client()?.get(&url).send().await.map_err(|_| anyhow::anyhow!("Nothing answered at {}. Check the address, and that the recorder allows connections from other computers.", s.url))?
-            .json().await.map_err(|_| anyhow::anyhow!("Something answered, but it isn't Trunk Recorder Pro."))?;
-        anyhow::ensure!(v["app"] == "trunk-pro", "Something answered, but it isn't Trunk Recorder Pro.");
-        Ok(format!("Found Trunk Recorder Pro {}.", v["version"].as_str().unwrap_or("")))
-    }).await
-}
-
 pub(crate) fn client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder().timeout(Duration::from_secs(10)).user_agent(concat!("scanner-map/", env!("CARGO_PKG_VERSION"))).build()
 }

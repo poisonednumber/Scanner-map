@@ -17,6 +17,7 @@ pub fn start(app: App, p: Pipeline) {
     every(Duration::from_secs(20), p.clone(), |p| async move { p.cad.tick(p.board_time()).await });
     every(Duration::from_secs(20), p.clone(), |p| async move { p.catch_up().await });
     every(Duration::from_secs(20), p.clone(), |p| async move { p.cad.help(now_ms()).await });
+    every(Duration::from_secs(5), app.db.clone(), |db| async move { sm_server::plates::read_new(&db).await });
     every(Duration::from_secs(600), p.clone(), |p| async move { retry_failed(&p).await });
     every(Duration::from_secs(3600), app.clone(), |a| async move {
         let files = Store::of(&a.cfg, &a.db);

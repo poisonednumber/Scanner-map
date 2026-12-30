@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Each entry upgrades from its index to index + 1. Append only.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("v2.sql"), include_str!("v3.sql"), include_str!("v4.sql"), include_str!("v5.sql"), include_str!("v6.sql"), include_str!("v7.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("v2.sql"), include_str!("v3.sql"), include_str!("v4.sql"), include_str!("v5.sql"), include_str!("v6.sql"), include_str!("v7.sql"), include_str!("v8.sql")];
 const MAX_IDLE_READERS: usize = 8;
 
 #[derive(Clone)]

@@ -47,6 +47,7 @@
     <h3>On the screen</h3>
     <Field label="Clock"><select class="input" value={p.clock} onchange={(e) => wall.set({ clock: e.currentTarget.value as WallPrefs['clock'] })}><option value="off">Off</option><option value="small">Small</option><option value="large">Large</option></select></Field>
     {@render pace()}
+    {#if !wallPhone.current && live.onAir.live.length}<Toggle label="Who is talking now" hint="Along the bottom, while people are on the air." checked={p.air} onchange={(air) => wall.set({ air })} />{/if}
     <Toggle label="Details of what is shown" checked={p.card} onchange={(card) => wall.set({ card })} />
     {#each shown.filter((f) => f !== 'places' || live.admin) as f (f)}<Toggle label={flags[f].name} checked={overlays.on[f]} onchange={() => overlays.toggle(f)} />{#if f === 'pulse' && overlays.on.pulse}<PulseSettings />{/if}{#if (f === 'fire' || f === 'police') && overlays.on[f] && overlays.noStations}<p class="small dim">No stations are known here. They come with the map data of your area, in Settings.</p>{/if}{/each}
   {/if}

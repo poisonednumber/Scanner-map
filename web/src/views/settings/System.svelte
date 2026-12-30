@@ -7,11 +7,12 @@
   import { reception } from '../../lib/call'
   import { ago, bytes, clockSec, dateTime, plural } from '../../lib/format'
   import { live } from '../../lib/live.svelte'
-  import type { Session, UpdateInfo } from '../../lib/types'
+  import type { RecorderHealth, Session, UpdateInfo } from '../../lib/types'
   import { problems } from '../../lib/problems.svelte'
+  import { kinds } from '../../lib/vocab'
   import { ui } from '../../lib/ui.svelte'
   let { part }: { part: 'health' | 'updates' | 'logs' | 'backup' } = $props()
-  interface Status { signal?: { name: string; lastHour: number | null; dayBefore: number | null }[]; version: string; uptimeS: number; queue: { waiting: number; oldestS: number | null }; speech: { state: string; detail: string }; ai: { state?: string; detail?: string; waiting?: number }; db: { bytes: number; calls: number }; audio: { bytes: number; files: number }; disk: { freeBytes: number }; problems: { key: string; level: string; text: string; fix?: string; link?: string }[] }
+  interface Status { signal?: { name: string; lastHour: number | null; dayBefore: number | null }[]; version: string; uptimeS: number; queue: { waiting: number; oldestS: number | null }; speech: { state: string; detail: string }; ai: { state?: string; detail?: string; waiting?: number }; recorders?: { name: string; health: RecorderHealth }[]; db: { bytes: number; calls: number }; audio: { bytes: number; files: number }; disk: { freeBytes: number }; problems: { key: string; level: string; text: string; fix?: string; link?: string }[] }
   let status = $state.raw<Status | null>(null), update = $state.raw<UpdateInfo | null>(null), logs = $state.raw<{ at: number; level: string; target?: string; text?: string; message?: string }[] | null>(null)
   // Without this, a server that hangs would show "Loading" for ever.
   const ANSWER_WITHIN_MS = 20_000
@@ -39,7 +40,7 @@
 <div class="stack">
   {#if part === 'health'}
     {#if status}
-      {#each status.problems as p, i (i)}<div class="notice {p.level === 'error' ? 'bad' : 'warn'}"><strong>{p.text}</strong>{#if p.fix}<p>{p.fix}</p>{/if}{#if p.link}<a href={p.link}>Open the settings for this</a>{/if}{#if !problems.closed[p.key]?.never}<button class="btn sm never" onclick={() => problems.hide([{ ...p, level: 'warn', fix: '', link: '', since: 0 }], true)}>Never show this at the top</button>{/if}</div>{:else}<p class="notice good">Everything is working.</p>{/each}
+      {#each status.problems as p, i (i)}<div class="notice {p.level === 'error' ? 'bad' : 'warn'}"><strong>{p.text}</strong>{#if p.fix}<p>{p.fix}</p>{/if}{#if p.link}{#if p.link.startsWith('http')}<a href={p.link} target="_blank" rel="noreferrer">See what's new and download it</a>{:else if p.link !== '/settings/health'}<a href={p.link}>Open the settings for this</a>{/if}{/if}{#if !problems.closed[p.key]?.never}<button class="btn sm never" onclick={() => problems.hide([{ ...p, level: 'warn', fix: '', link: '', since: 0 }], true)}>Never show this at the top</button>{/if}</div>{:else}<p class="notice good">Everything is working.</p>{/each}
       {#each Object.entries(problems.closed).filter(([, c]) => c.never) as [key, c] (key)}<p class="row wrap small dim"><span>Never shown at the top on this device: {c.text}</span><button class="btn sm" onclick={() => problems.showAgain(key)}>Show it again</button></p>{/each}
       <table><tbody>
         <tr><th>Speech to text</th><td>{states[status.speech.state] ?? status.speech.state}</td><td class="dim">{status.speech.detail}</td></tr>
@@ -48,7 +49,11 @@
         {#each status.signal ?? [] as s (s.name)}<tr><th>Signal, {s.name}</th><td>{s.lastHour === null ? 'Few calls' : `${Math.round(s.lastHour)}% clear${reception(s.lastHour) ? `, ${reception(s.lastHour)}` : ''}`}</td><td class="dim">Last hour{s.dayBefore === null ? '' : `. ${Math.round(s.dayBefore)}% the day before`}</td></tr>{/each}
         <tr><th>Calls kept</th><td>{status.db.calls.toLocaleString()}</td><td class="dim">{bytes(status.db.bytes)}</td></tr><tr><th>Audio</th><td>{bytes(status.audio.bytes)}</td><td class="dim">{plural(status.audio.files, 'file')}</td></tr>
         <tr><th>Free space</th><td>{bytes(status.disk.freeBytes)}</td><td></td></tr><tr><th>Running for</th><td>{up(status.uptimeS)}</td><td class="dim">Version {status.version}</td></tr>
-      </tbody></table><div class="row wrap">{#if status.ai?.state === 'paused' || states[status.ai?.state ?? 'off'] === 'Working'}{const on = $derived(status.ai.state === 'paused')}<button class="btn" onclick={() => ui.attempt(() => post('/ai/pause', { paused: !on }), on ? 'AI is working again' : 'AI paused').then(load)}>{on ? 'Start AI again' : 'Pause AI'}</button>{/if}<a class="btn" href="/settings/logs">Show the log</a><button class="btn" disabled={busy} onclick={restart}>{busy ? 'Restarting…' : 'Restart'}</button></div>
+      </tbody></table>
+      {#each status.recorders ?? [] as r (r.name)}<h3>{kinds[r.health.program] ?? 'Recorder'}</h3><p class="small dim">{r.name}{r.health.version ? `, version ${r.health.version}` : ''}</p>
+        {#if r.health.receivers.length + r.health.sites.length}<table><tbody>{#each [...r.health.receivers, ...r.health.sites] as part, i (i)}<tr><th>{part.name}</th><td>{part.ok ? 'Working' : 'Problem'}</td><td class="dim">{part.detail}</td></tr>{/each}</tbody></table>{/if}
+        {#each r.health.troubles.filter((t) => t.level === 'warn') as t (t.key)}<div class="notice warn"><strong>{t.text}</strong>{#if t.fix}<p>{t.fix}</p>{/if}</div>{/each}{/each}
+      <div class="row wrap">{#if status.ai?.state === 'paused' || states[status.ai?.state ?? 'off'] === 'Working'}{const on = $derived(status.ai.state === 'paused')}<button class="btn" onclick={() => ui.attempt(() => post('/ai/pause', { paused: !on }), on ? 'AI is working again' : 'AI paused').then(load)}>{on ? 'Start AI again' : 'Pause AI'}</button>{/if}<a class="btn" href="/settings/logs">Show the log</a><button class="btn" disabled={busy} onclick={restart}>{busy ? 'Restarting…' : 'Restart'}</button></div>
     {:else}<State loading={!error} {error} retry={load} />{/if}
   {:else if part === 'updates'}
     {#if update}

@@ -70,3 +70,13 @@ describe('player', () => {
     expect([player.current?.id, player.queue[0]?.id]).toEqual([early.id, late.id])
   })
 })
+
+test('a system heard live does not play again as finished calls, unless the live line is down', async () => {
+  const { live } = await import('./live.svelte'), { radio } = await import('./radio.svelte')
+  live.onAir = { calls: [], live: [7] }
+  radio.state = 'ready'
+  expect([player.hearsLive(7), player.hearsLive(8)]).toEqual([true, false])
+  radio.state = 'down'
+  expect(player.hearsLive(7)).toBe(false)
+  live.onAir = { calls: [], live: [] }; radio.state = 'off'
+})

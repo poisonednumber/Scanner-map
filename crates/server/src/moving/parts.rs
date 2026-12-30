@@ -106,6 +106,8 @@ pub(super) fn lay_over(base: &Path, incoming: &Path, p: Parts) -> Result<()> {
         Ok(())
     };
     if p.calls {
+        // Nothing goes with its call here, and what comes in puts itself on the list to be read.
+        tx.execute_batch("DELETE FROM main.plates; DELETE FROM main.plates_unread")?;
         replace(&HISTORY)?;
         replace(&NAMES)?;
     } else if p.names {
@@ -162,7 +164,11 @@ mod tests {
             tx.execute("INSERT INTO alert_rules(name,rule) VALUES(?1,'{}')", [key])?;
             tx.execute("INSERT INTO talkgroups(system_id,tgid,label) VALUES(?1,5,?2)", params![s, key])?;
             for at in [10, 20] {
-                tx.execute("INSERT INTO calls(system_id,tgid,started_at,received_at,kind,transcript) VALUES(?1,5,?2,1,'demo',?3)", params![s, at, format!("words {key}")])?;
+                tx.execute("INSERT INTO calls(id,system_id,tgid,started_at,received_at,kind,transcript) VALUES(?4,?1,5,?2,1,'demo',?3)", params![s, at, format!("words {key}"), if key == "a" { at + 90 } else { at }])?;
+            }
+            // Calls that have been read already, with a number that no call coming in has.
+            if key == "a" {
+                tx.execute_batch("DELETE FROM plates_unread; INSERT INTO plates SELECT id,'TNW4418',NULL FROM calls")?;
             }
             Ok(())
         }).unwrap();
@@ -196,5 +202,6 @@ mod tests {
         assert_eq!((count(&here, "users WHERE username='bob'"), count(&here, "users"), count(&here, "alert_rules WHERE name='b'"), count(&here, "calls WHERE transcript='words a'")), (1, 1, 1, 2));
         lay_over(&here, &new, Parts { calls: true, names: true, ..NONE }).unwrap();
         assert_eq!((count(&here, "calls WHERE transcript='words b'"), count(&here, "calls"), count(&here, "calls_fts WHERE calls_fts MATCH 'words'")), (2, 2, 2));
+        assert_eq!((count(&here, "plates"), count(&here, "plates_unread JOIN calls ON id=call_id")), (0, 2), "plates are read again");
     }
 }

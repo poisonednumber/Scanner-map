@@ -14,7 +14,7 @@ recorders -> ingest -> pipeline(app) -> audio -> speech -> ai(rules + LLM) -> ge
 | `engine` | hardware detection, engine/model catalog, verified downloads, child processes | know about calls |
 | `storage` | where audio, transcript files and backups are kept, moving, shrinking and cleaning them up | decide what's worth recording |
 | `speech` | transcription providers, hallucination filter, corrections | touch the database |
-| `ingest` | understanding uploads, Trunk Recorder Pro client, folder watch, talkgroup import | write calls to the database |
+| `ingest` | understanding uploads, Trunk Recorder Pro and SDRTrunk 2 clients, folder watch, talkgroup import | write calls to the database |
 | `geo` | local street data (`gazetteer.db`), resolving, online fallback, the saved background map (`offline-map.db`) | use a location nobody said |
 | `ai` | LLM clients and queue, extraction (rules first, AI on top), summaries, questions | decide incidents |
 | `cad` | incidents, units, tracks; the only writer of those tables | call the LLM directly except through a trait |

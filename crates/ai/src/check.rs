@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 /// The words and numbers of a transcript.
 struct Said {
+    text: String,
     words: HashSet<String>,
     list: Vec<String>,
     numbers: HashSet<String>,
@@ -36,7 +37,7 @@ impl Said {
             }
             numbers.insert(list[i].trim_end_matches(|c: char| c.is_alphabetic()).to_string());
         }
-        Self { frees_others: rules::frees_others(transcript), words: list.iter().cloned().collect(), list, numbers, channels: rules::channel_ranges(transcript).into_iter().map(|c| tokens(&transcript[c]).concat()).collect() }
+        Self { text: transcript.to_string(), frees_others: rules::frees_others(transcript), words: list.iter().cloned().collect(), list, numbers, channels: rules::channel_ranges(transcript).into_iter().map(|c| tokens(&transcript[c]).concat()).collect() }
     }
 
     /// "Tommy Hill, figure 635 at 1353" ends with the dispatcher's own number and the time: nobody lives at 635.
@@ -165,7 +166,7 @@ fn units(v: &Value, said: &Said) -> Vec<UnitMention> {
         // The rules' spelling, so one unit has one name; other names only if every word was said and it has a number.
         let name = rules::unit_names(&name).into_iter().next().unwrap_or(name);
         let has_number = name.bytes().any(|b| b.is_ascii_digit());
-        let ok = has_number && is_unit(&name) && !is_channel(&name, said) && name.len() <= 40 && tokens(&name).iter().all(|w| said.words.contains(w) || said.words.contains(&format!("{w}s")) || said.number(w) || w.bytes().all(|b| b.is_ascii_digit()) && spelled(w, said));
+        let ok = has_number && is_unit(&name) && !rules::plates::holds(&said.text, &name) && !is_channel(&name, said) && name.len() <= 40 && tokens(&name).iter().all(|w| said.words.contains(w) || said.words.contains(&format!("{w}s")) || said.number(w) || w.bytes().all(|b| b.is_ascii_digit()) && spelled(w, said));
         let status = text(u, "status").and_then(|s| UnitStatus::parse(&s)).and_then(|s| if s == UnitStatus::EnRoute { on_the_way(said) } else { Some(s) })
             // The ones named beside "all other units can return" are those who stay.
             .filter(|s| *s != UnitStatus::Available || !said.frees_others);
@@ -201,7 +202,21 @@ fn spelled(n: &str, said: &Said) -> bool {
 /// "ALS1", "MLBLS routine", "Medic": the level of care or who goes, not what is wrong.
 fn only_care(kind: &str) -> bool {
     let is_level = |w: &str| w.trim_end_matches(|c: char| c.is_ascii_digit()).strip_suffix("ls").is_some_and(|w| w.len() <= 3);
-    tokens(kind).iter().all(|w| is_level(w) || w.bytes().all(|b| b.is_ascii_digit()) || matches!(w.as_str(), "routine" | "response" | "emergency" | "medic" | "ambulance" | "engine" | "signal" | "stop" | "priority"))
+    tokens(kind).iter().all(|w| is_level(w) || w.bytes().all(|b| b.is_ascii_digit()) || matches!(w.as_str(), "routine" | "response" | "emergency" | "medic" | "medical" | "paramedic" | "local" | "level" | "proceeding" | "ambulance" | "engine" | "signal" | "stop" | "priority"))
+}
+
+/// "3-person BLS routine", "Injured local": the dispatcher's own line copied out, which names the kind of incident only in part.
+fn is_copied(kind: &str) -> bool {
+    let words = tokens(kind);
+    words.iter().any(|w| matches!(w.trim_end_matches(|c: char| c.is_ascii_digit()), "als" | "bls" | "dls" | "pls" | "mlbls")) || words.last().is_some_and(|w| w == "routine" || w == "local")
+}
+
+/// "Patient Transfer" and "Patient transfer" are one kind. Letters that stand for words stay.
+fn sentence_case(kind: &str) -> String {
+    let small = |w: &str| if w.chars().skip(1).any(char::is_uppercase) { w.to_string() } else { w.to_lowercase() };
+    let all = kind.split(' ').map(small).collect::<Vec<_>>().join(" ");
+    let mut c = all.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 /// "Drug", "Two vehicles", "9i", "Bowl alarm": words out of the text that don't say what happened.
@@ -216,11 +231,11 @@ fn call(v: &Value, said: &Said) -> Extraction {
     let category = text(v, "category").filter(|c| CATEGORIES.contains(&c.as_str()));
     // "Emergency response" says how they go there, not what happened.
     let kind = text(v, "type").filter(|t| t.len() <= 60 && !only_care(t) && !t.to_lowercase().ends_with(" response") && !t.eq_ignore_ascii_case(category.as_deref().unwrap_or("")))
-        .and_then(|t| rules::usual_name(&t).map(str::to_string).or(Some(t).filter(|t| !says_nothing(t))));
+        .and_then(|t| rules::usual_name(&t).map(str::to_string).or(Some(t).filter(|t| !says_nothing(t) && !is_copied(t))));
     Extraction {
         is_incident_related: true,
         is_new_dispatch: v["new_dispatch"].as_bool().unwrap_or(false),
-        incident_type: kind.or_else(|| category.as_deref().map(|c| general(c).to_string())).map(|t| { let mut c = t.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }),
+        incident_type: kind.or_else(|| category.as_deref().map(|c| general(c).to_string())).map(|t| sentence_case(&t)),
         category,
         priority: text(v, "priority").and_then(|p| Priority::parse(&p)),
         service: None,
@@ -275,7 +290,9 @@ fn join(ai: Extraction, r: Extraction) -> Extraction {
     let locations = join_places(ai.locations, &r.locations);
     let mut units: Vec<UnitMention> = r.units.iter().filter(|u| !rules::is_speaker(u) || ai.units.is_empty()).cloned().collect();
     for u in ai.units {
-        match units.iter_mut().find(|x| same_unit(&x.name, &u.name) || without_crew(&x.name).is_some_and(|n| same_unit(n, &u.name))) {
+        // "Amlon 742" to the model is the rules' Ambulance 742.
+        let usual = rules::mend::crews(&u.name);
+        match units.iter_mut().find(|x| same_unit(&x.name, &usual) || without_crew(&x.name).is_some_and(|n| same_unit(n, &u.name))) {
             Some(x) => x.status = x.status.or(u.status),
             // "Village Square 11" is an address to the rules but a unit to a hasty model.
             None if !locations.iter().any(|l| tokens(&u.name).iter().filter(|w| !w.bytes().all(|b| b.is_ascii_digit())).any(|w| tokens(&l.text).contains(w))) => units.push(u),
@@ -393,6 +410,14 @@ mod tests {
     }
 
     #[test]
+    fn a_misheard_crew_is_one_unit() {
+        let said = "8630 Fenton Street, diabetic, ALS1, Amlon 742, respond on 7 Alpha 1.";
+        let r = rules::extract(&ExtractRequest { transcript: said.into(), service: sm_core::Service::Fire, role: sm_core::TalkgroupRole::Dispatch, ..Default::default() });
+        let e = merge(&answer(json!([{ "house_number": "8630", "street": "Fenton Street" }]), json!([{ "name": "Amlon 742", "status": "dispatched" }])), said, r);
+        assert_eq!(e.units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["Ambulance 742"]);
+    }
+
+    #[test]
     fn a_second_crew_is_one_unit() {
         let e = run("8630 Fenton Street, diabetic, ALS1, ALS708, Ambulance 708, Bravo, respond.", answer(json!([{ "house_number": "8630", "street": "Fenton Street" }]), json!([{ "name": "ALS 708", "status": "dispatched" }, { "name": "Ambulance 708", "status": "dispatched" }])));
         assert_eq!(e.units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["ALS 708", "Ambulance 708B"]);
@@ -437,6 +462,13 @@ mod tests {
     }
 
     #[test]
+    fn a_licence_plate_is_no_unit() {
+        let says = json!({ "calls": [{ "new_dispatch": false, "units": [{ "name": "frank 4418", "status": "" }, { "name": "Henry 12", "status": "" }] }] });
+        let e = run("Henry 12 is out on a white Kia, Texas tag x ray william frank 4418", says);
+        assert_eq!(e.units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(), ["Henry 12"]);
+    }
+
+    #[test]
     fn who_is_named_beside_all_other_units_stays() {
         let says = json!({ "calls": [{ "new_dispatch": false, "units": [{ "name": "Truck 843", "status": "available" }, { "name": "Battalion Chief 882", "status": "available" }] }] });
         let of = |t: &str| run(t, says.clone()).units.iter().map(|u| u.status).collect::<Vec<_>>();
@@ -459,6 +491,14 @@ mod tests {
         let kind = |heard: &str| run(&format!("2603 Meadowlark Terrace, Cross Street Blueberry, {heard}, ALS1, Raging Response, Ambulance 740."), says.clone()).incident_type;
         assert!(!kind("Decrease LLC").unwrap().contains("Raging"));
         assert_eq!(kind("Decreased LOC").as_deref(), Some("Decreased consciousness"));
+    }
+
+    #[test]
+    fn a_copied_line_is_no_name_and_capitals_make_no_second_one() {
+        let kind = |k: &str, c: &str| call(&json!({ "type": k, "category": c }), &Said::new("")).incident_type.unwrap_or_default();
+        for (ai, want) in [("Secretion BLS routine", "Medical call"), ("Ambulance Local", "Medical call"), ("Injured local", "Medical call"), ("Patient Transfer", "Patient transfer"), ("CDS complaint", "CDS complaint"), ("Routine Transport", "Routine transport"), ("Abdominal Pain", "Abdominal pain"), ("Fall Evaluation Routine", "Fall"), ("Trobal Breathing", "Trouble breathing")] {
+            assert_eq!(kind(ai, "medical"), want, "{ai}");
+        }
     }
 
     #[test]

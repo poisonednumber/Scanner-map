@@ -1,4 +1,4 @@
-//! Recorders we connect to ourselves: Trunk Recorder Pro and watched folders. Follows the settings.
+//! Recorders we connect to ourselves: Trunk Recorder Pro, SDRTrunk and watched folders. Follows the settings.
 
 use crate::pipeline::Pipeline;
 use sm_core::now_ms;
@@ -23,7 +23,8 @@ pub fn start(app: App, p: Pipeline) {
             if last.as_ref() != Some(&now) {
                 running.drain(..).for_each(|h| h.abort());
                 p.clear_sources();
-                running = connect(&p, &now, &calls_tx, &tg_tx);
+                app.air.clear();
+                running = connect(&app, &p, &now, &calls_tx, &tg_tx);
                 last = Some(now);
             }
             if changes.changed().await.is_err() {
@@ -33,14 +34,17 @@ pub fn start(app: App, p: Pipeline) {
     });
 }
 
-fn connect(p: &Pipeline, cfg: &sm_core::config::Ingest, calls: &mpsc::Sender<Arrival>, tgs: &mpsc::Sender<TalkgroupImport>) -> Vec<JoinHandle<()>> {
+fn connect(app: &App, p: &Pipeline, cfg: &sm_core::config::Ingest, calls: &mpsc::Sender<Arrival>, tgs: &mpsc::Sender<TalkgroupImport>) -> Vec<JoinHandle<()>> {
     let trp = cfg.trunk_recorder_pro.iter().filter(|s| s.enabled && !s.url.is_empty()).map(|s| {
-        sm_ingest::run_trp(s.clone(), calls.clone(), tgs.clone(), reporter(p, s.url.clone(), "trunk_recorder_pro"))
+        sm_ingest::run_trp(s.clone(), app.air.clone(), calls.clone(), tgs.clone(), reporter(p, s.url.clone(), "trunk_recorder_pro"))
+    });
+    let sdrtrunk = cfg.sdrtrunk.iter().filter(|s| s.enabled && !s.url.is_empty()).map(|s| {
+        sm_ingest::run_sdrtrunk(s.clone(), app.air.clone(), calls.clone(), reporter(p, s.url.clone(), "sdrtrunk"))
     });
     let folders = cfg.folders.iter().filter(|f| f.enabled && !f.path.is_empty()).map(|f| {
         sm_ingest::run_folder(f.clone(), calls.clone(), reporter(p, f.path.clone(), "folder"))
     });
-    trp.chain(folders).collect()
+    trp.chain(sdrtrunk).chain(folders).collect()
 }
 
 /// Turns a source's reports into what the interface shows.

@@ -1,6 +1,7 @@
 //! Shared contracts: domain types, configuration, database and event bus.
 //! Every other crate depends on this one; this one depends on none of them.
 
+pub mod air;
 pub mod clock;
 pub mod config;
 pub mod db;

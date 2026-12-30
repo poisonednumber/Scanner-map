@@ -5,6 +5,9 @@ import { save, saved } from './ui.svelte'
 
 export interface Problem { key: string; level: 'error' | 'warn' | 'info'; text: string; fix: string; link: string; since: number }
 
+/** Something newer is out. Good to know, but nothing is wrong. */
+export const isNews = (p: Problem) => p.key.startsWith('update-')
+
 /** What isn't working, for the people who can fix it. One that was closed stays away, see dismissed.ts. */
 class Problems {
   all = $state.raw<Problem[]>([])

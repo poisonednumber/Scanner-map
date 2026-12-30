@@ -23,7 +23,8 @@
   --right: env(safe-area-inset-right, 0px);
 }
 [data-density='compact'] { --dy: 0.55; }
-[data-size='s'] { font-size: 90%; }
+/* On a phone the whole page is smaller instead: lib/fit.ts. */
+[data-size='s']:not([data-fit]) { font-size: 90%; }
 [data-size='l'] { font-size: 115%; }
 [data-size='xl'] { font-size: 135%; }
 

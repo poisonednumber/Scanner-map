@@ -4,6 +4,7 @@
   import Icon from '../components/Icon.svelte'
   import MapPick from '../components/MapPick.svelte'
   import PlaceFind from '../components/PlaceFind.svelte'
+  import PlateLinks from '../components/PlateLinks.svelte'
   import Pri from '../components/Pri.svelte'
   import Stage from '../components/Stage.svelte'
   import Share from '../components/Share.svelte'
@@ -122,6 +123,8 @@
           {#if i.closedAt}<button class="btn" onclick={() => change({ reopen: true }, 'Reopened')}>Reopen</button>{:else}<button class="btn" onclick={() => change({ close: true }, 'Closed')}>Close</button>{/if}
         {/if}
       </div>
+
+      <PlateLinks calls={data.calls} incidentId={id} />
 
       <section class="stack"><div class="row"><h2 class="grow">Units</h2>{#if live.admin}<button class="btn sm" aria-pressed={crewing} onclick={() => (crewing = !crewing)}>{crewing ? 'Done' : 'Change units'}</button>{/if}</div>
         {#if crewing}<form class="row" onsubmit={addUnit}><label class="grow"><span class="sr">Unit to add</span><input class="input" list="units-known" placeholder="Add a unit, such as Engine 5" autocomplete="off" maxlength="40" bind:value={added} /></label><button class="btn" disabled={!added.trim()}>Add</button>

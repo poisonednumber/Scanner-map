@@ -1,8 +1,9 @@
 //! Reading a transcript with rules only: instant, works without any AI, and the yardstick the AI's answer is checked against.
 
-mod mend;
+pub mod mend;
 mod milestones;
 mod places;
+pub mod plates;
 mod status;
 mod text;
 mod types;
@@ -21,6 +22,8 @@ pub(crate) use status::frees_others;
 static SENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:respond(?: (?:to|for|on))?\b|box alarm|box area|caller (?:states|advis|report)|report(?:ed|s|ing)? (?:of|a)\b|for (?:a|an|the) \w+|reference (?:a|the)|start (?:for|to)|units? (?:to|for)|call for service|priority (?:one|two|three|four|\d)|cross(?:es)? (?:street|of)|time ?out|complainant|on box)").expect("regex"));
 /// A unit talking about itself.
 static SELF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:show (?:me|us)|i'?m|i'll|we'?re|we'll|we have|we got|i have|i got|be advised we|put (?:me|us)|we are|i am|my location|our location)\b").expect("regex"));
+/// A station being tried out is read like a call, address and engine included.
+static TRYOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\btest(?:ing)?,? (?:of )?(?:your|the|our) (?:station )?(?:alert\w*|operating|paging|notification) (?:system|equipment)\b").expect("regex"));
 static PRIORITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:priority|pri)[ -]?(one|two|three|four|1|2|3|4)\b|\b(echo|delta|charlie|bravo|alpha|omega)[ -](?:level|response)\b|\bcode[ -](three|3)\b").expect("regex"));
 static UPGRADE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:mayday|second alarm|third alarm|upgrad(?:e|ing) (?:to|this|the)|emergency traffic)\b").expect("regex"));
 
@@ -103,6 +106,8 @@ fn has_point(m: &LocationMention) -> bool {
 
 pub fn extract(req: &ExtractRequest) -> Extraction {
     let mended = mend::mend(req.transcript.trim());
+    // Police and others have callsigns of their own that may sound like it.
+    let mended = if matches!(req.service, Service::Fire | Service::Ems) { std::borrow::Cow::Owned(mend::crews(&mended).into_owned()) } else { mended };
     let whole = mended.as_ref();
     if whole.is_empty() {
         return Extraction { by: "rules".into(), ..Default::default() };
@@ -164,8 +169,9 @@ fn one(src: &str, req: &ExtractRequest) -> Extraction {
     let talks_of_self = SELF.is_match(src);
     let sends = SENDS.is_match(src) || req.tones;
     let point = spots.iter().any(|s| has_point(&s.mention) && !s.is_hospital);
-    let is_new = kind.is_some() && !talks_of_self && (point && (dispatcher || sends) || dispatcher && sends && (!spots.is_empty() || !found.is_empty()))
-        || dispatcher && req.tones && point && !talks_of_self;
+    let is_tryout = TRYOUT.is_match(src) && kind.is_none_or(|k| [UNKNOWN.name, UNNAMED.name, LOCAL.name].contains(&k.name));
+    let is_new = !is_tryout && (kind.is_some() && !talks_of_self && (point && (dispatcher || sends) || dispatcher && sends && (!spots.is_empty() || !found.is_empty()))
+        || dispatcher && req.tones && point && !talks_of_self);
     let mut units = status::assign(&t, &found, is_new);
     // The hospital a patient goes to isn't where the incident is.
     let leaving = units.iter().any(|u| matches!(u.status, Some(UnitStatus::Transporting | UnitStatus::AtHospital)));
@@ -342,11 +348,16 @@ mod split_tests {
         let garbled = |t: &str| extract(&ExtractRequest { transcript: t.into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() });
         let ex = garbled("Maple Apartments, 4200 Hartford Drive, 2nd Floor, Cross Street, Tillery Boulevard, Butterfield, Engine 726, Tower 723, respond 7A1, Box Area 26-5.");
         assert_eq!((ex.is_new_dispatch, ex.incident_type.as_deref()), (true, Some("Unknown call")));
-        let ex = garbled("Ambulance Local, 4200, Hartford Drive, Cross Street, Tillery Road, Omega, Box Area 2502, Ambience 825, proceed on, Talk Group 8 Charlie 1. Talk Group 8 Charlie 1.");
-        assert_eq!((ex.is_new_dispatch, ex.incident_type.as_deref(), ex.units.len()), (true, Some("Medical call"), 0));
+        for (heard, crews) in [("Sibber 825", vec![]), ("Ambience 825", vec!["Ambulance 825"])] {
+            let ex = garbled(&format!("Ambulance Local, 4200, Hartford Drive, Cross Street, Tillery Road, Omega, Box Area 2502, {heard}, proceed on, Talk Group 8 Charlie 1. Talk Group 8 Charlie 1."));
+            assert_eq!((ex.is_new_dispatch, ex.incident_type.as_deref(), ex.units.iter().map(|u| u.name.as_str()).collect::<Vec<_>>()), (true, Some("Medical call"), crews));
+        }
         for nothing in ["Tower 751, disregard your alert.", "Engine 726, are you still at 4200 Hartford Drive?", "4200 Hartford Drive, Engine 726, received."] {
             assert!(!garbled(nothing).is_new_dispatch, "{nothing}");
         }
+        // Trying out a station's bells is no call, unless something is named that did happen.
+        assert!(!garbled("4200, Hartford Drive, Cross Street, Tillery Lane, Testing your alerting system, Box Area 2502, Engine 825, proceed on Talk Group 8 Alpha 1.").is_new_dispatch);
+        assert!(garbled("4200, Hartford Drive, Cross Street, Tillery Lane, house fire while testing your alerting system, Box Area 2502, Engine 825, respond on Talk Group 8 Alpha 1.").is_new_dispatch);
         // One call, however it is cut up by pauses.
         for one in ["4200 Hartford Drive, injured person, Ambulance 715 respond. Cross street, Fairgreen Street. Box Area 25-18.", "Engine 725, respond to 4200 Hartford Drive. Again, 4200 Hartford Drive, house fire, Truck 725 respond."] {
             assert_eq!(read(one).len(), 1, "{one}");
@@ -381,6 +392,20 @@ mod split_tests {
         }
         for t in ["Ambulance 702 is 10-8.", "Ambulance 702, 108."] {
             assert_eq!(status(t), Some(sm_core::UnitStatus::Available), "{t}");
+        }
+    }
+
+    #[test]
+    fn a_local_alarm_is_no_part_of_the_street() {
+        let l = extract(&ExtractRequest { transcript: "Rescue Local Hartford Drive in the area of Elm Lane, personal injury accident, Engine 26.".into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() }).locations;
+        assert_eq!((l[0].street.as_deref(), l[0].cross_streets.join("+").as_str()), (Some("Hartford Drive"), "Elm Lane"), "{l:?}");
+    }
+
+    #[test]
+    fn thousands_written_in_pieces_are_one_house_number() {
+        for (said, want) in [("Medic Local, 13,00012, Hartford Drive, Cross Street Elm Lane, unconscious person.", "13012"), ("Lakeside Village, 19000 310 Hartford Drive, sick person, Ambulance 702.", "19310")] {
+            let l = extract(&ExtractRequest { transcript: said.into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() }).locations;
+            assert_eq!((l[0].house_number.as_deref(), l[0].street.as_deref()), (Some(want), Some("Hartford Drive")), "{l:?}");
         }
     }
 
@@ -424,6 +449,15 @@ mod split_tests {
         let l = run("Outer Loop of Capital Beltway before Sample Avenue, chest pain, Ambulance 702.");
         assert_eq!(l.iter().map(|l| (l.street.as_deref().unwrap_or(""), l.cross_streets.join("+"))).collect::<Vec<_>>(), [("Capital Beltway", "Sample Avenue".to_string())]);
         assert_eq!(run("Crash on the inner loop of the beltway, Ambulance 702.")[0].street.as_deref(), Some("beltway"));
+        let l = run("Rescue Local, Northbound Hartford Tillery Parkway, after Sample Road, personal injury accident, Ambulance 702.");
+        assert_eq!(l.iter().map(|l| (l.street.as_deref().unwrap_or(""), l.cross_streets.join("+"))).collect::<Vec<_>>(), [("Hartford Tillery Parkway", "Sample Road".to_string())]);
+        for (said, crossing) in [("Rescue Local, Northbound Hartford Parkway, Sample Road, personal injury accident, Ambulance 702.", "Sample Road"), ("Crash on Hartford Parkway, 1200 Sample Road for the other one, Ambulance 702.", "")] {
+            assert_eq!(run(said)[0].cross_streets.join("+"), crossing, "{said}");
+        }
+        let l = run("Beltway, Hartford Drive, vehicle registration, Ambulance 702.");
+        assert!(l.iter().any(|l| l.street.as_deref() == Some("Hartford Drive")), "{l:?}");
+        let l = run("Crash on Hartford Parkway, after that you can clear, Ambulance 702.");
+        assert_eq!(l.iter().map(|l| l.cross_streets.len()).collect::<Vec<_>>(), [0], "just talk");
     }
 
     #[test]

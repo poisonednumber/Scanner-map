@@ -17,6 +17,8 @@
   import Speaker from './Speaker.svelte'
   import State from './State.svelte'
   import Wave from './Wave.svelte'
+  import PlateLinks from './PlateLinks.svelte'
+  import Said from './Said.svelte'
   let { id, onmove, onload, onclose }: { id: number; onmove?: (c: Call) => void; onload?: (c: Call) => void; onclose?: () => void } = $props()
   let call = $state.raw<CallDetail | null>(null)
   let error = $state('')
@@ -103,11 +105,12 @@
           {const now = $derived(mine && position >= t.startMs && position < (turns(call)[i + 1]?.startMs ?? Infinity))}
           <li style:--who="var(--s{t.slot})" class={{ now }}>
             {#if t.who}<div class="who"><Speaker who={t.who} systemId={call.systemId} edit link />{#if now && player.playing}<span class="talk">talking now</span>{/if}</div>{/if}
-            {#if call.hasAudio}<button class="say" title="Play from here" onclick={() => player.play(call!, t.startMs || 1)}>{t.text}</button>{:else}<span class="say">{t.text}</span>{/if}
+            {#if call.hasAudio}<button class="say" title="Play from here" onclick={() => player.play(call!, t.startMs || 1)}><Said text={t.text} /></button>{:else}<span class="say"><Said text={t.text} /></span>{/if}
           </li>
         {/each}
       </ol>
     {:else}<p class="dim">{words(call)}</p>{/if}
+    <PlateLinks calls={[call]} incidentId={call.incidentId} />
 
     {#if p}
       <section class="where stack tight" aria-label="Location">

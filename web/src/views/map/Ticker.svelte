@@ -4,11 +4,12 @@
   import { headline, words } from '../../lib/call'
   import { clock } from '../../lib/format'
   import type { Call } from '../../lib/types'
+  import Said from '../../components/Said.svelte'
   let { calls, open }: { calls: Call[]; open: (c: Call) => void } = $props()
   const list = $derived(calls.filter((c) => c.transcript).slice(0, 14))
 </script>
 <div class="ticker" role="group" aria-label="Latest calls">
-  {#each list as c (c.id)}<button onclick={() => open(c)}><time class="num dim">{clock(c.startedAt)}</time><ServiceMark service={c.service} cat={c.category} size={15} /><strong>{c.placement ? c.placement.label : c.tgLabel}</strong><span class="t ellipsis">{headline(c) || words(c)}</span>{#if c.placement}<Icon name="pin" size={13} />{/if}</button>
+  {#each list as c (c.id)}<button onclick={() => open(c)}><time class="num dim">{clock(c.startedAt)}</time><ServiceMark service={c.service} cat={c.category} size={15} /><strong>{c.placement ? c.placement.label : c.tgLabel}</strong><span class="t ellipsis">{#if headline(c)}{headline(c)}{:else}<Said text={words(c)} />{/if}</span>{#if c.placement}<Icon name="pin" size={13} />{/if}</button>
   {:else}<span class="dim">Calls will run along here as they come in.</span>{/each}
 </div>
 <style>

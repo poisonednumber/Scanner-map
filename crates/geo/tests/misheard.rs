@@ -26,6 +26,9 @@ const ROADS: &[(i64, &str, f64, f64, &[i64])] = &[
     (12, "Hazelbern Dr", 39.180, -77.050, &[1100]),
     (14, "Quarrystone Cir", 39.220, -77.020, &[]),
     (15, "Orchardgate Dr", 39.151, -77.150, &[]),
+    (16, "Harborside Head Hwy", 39.260, -77.200, &[7332]),
+    (22, "Lanternhouse Road", 39.350, -77.100, &[19310]),
+    (23, "Lantern House Rd", 39.3525, -77.100, &[19310]),
 ];
 /// Streets without mapped buildings, where only the numbers from one end to the other are known. (road, side, from, to)
 const RANGES: &[(i64, i64, i64, i64)] = &[(14, 0, 20700, 20798), (14, 1, 20701, 20799), (15, 0, 19700, 19898), (15, 1, 19701, 19899)];
@@ -45,6 +48,17 @@ fn town() -> (tempfile::TempDir, Geo) {
         }
         for (road, side, a, b) in RANGES {
             c.execute("INSERT INTO ranges(road_id,fips,side,a,b,geom) SELECT road_id,fips,?2,?3,?4,geom FROM lines WHERE road_id=?1", (road, side, a, b))?;
+        }
+        // One long road north, met twice by each of two others.
+        for (id, name, lines) in [(17, "Marigold Tpke", vec![vec![(39.40, -77.40), (39.50, -77.40)]]),
+            (18, "Fernhollow Hwy", vec![vec![(39.41, -77.41), (39.41, -77.39)], vec![(39.415, -77.41), (39.415, -77.39)]]),
+            (19, "Oakmeadow Hwy", vec![vec![(39.44, -77.41), (39.44, -77.39)], vec![(39.48, -77.41), (39.48, -77.39)]]),
+            (20, "Quillfeather Blvd", vec![vec![(39.46, -77.41), (39.46, -77.39)]]),
+            (21, "Hartwell Tillery Pkwy", vec![vec![(39.47, -77.41), (39.47, -77.39)]])] {
+            c.execute("INSERT INTO roads(id,key,name,class,lat,lon,metres) VALUES(?1,?2,?2,3,39.45,-77.40,11000)", (id, name))?;
+            for l in lines {
+                c.execute("INSERT INTO lines(road_id,fips,geom) VALUES(?1,'00001',?2)", (id, blob(&l)))?;
+            }
         }
         Ok(())
     }).unwrap();
@@ -68,9 +82,14 @@ fn pin(p: Option<Placement>) -> Option<String> {
 async fn the_number_and_the_cross_street_find_a_garbled_name() {
     let (_d, geo) = town();
     assert_eq!(pin(ask(&geo, "1420", "Sorbor McValley Rd", Some("Tillery Court"), vec![]).await).as_deref(), Some("1420 Harbor Valley Rd"));
-    // The cross street is somewhere else, the number isn't there, or the name is nothing like it.
+    // Both only roughly: a careful pin. A little less of each: none.
+    let p = ask(&geo, "1420", "Barber Alley Road", Some("Pillory Court"), vec![]).await.unwrap();
+    assert!(p.label.starts_with("1420 Harbor Valley Rd") && (MIN..0.7).contains(&p.confidence), "{p:?}");
+    assert_eq!(pin(ask(&geo, "1420", "Sorbor McValley Rd", Some("Pillory Court"), vec![]).await), None);
+    // The cross street is somewhere else, the number isn't there, or the name is nothing like it: never that house.
     for (n, street, cross) in [("1420", "Sorbor McValley Rd", "Marigold Lane"), ("1999", "Sorbor McValley Rd", "Tillery Court"), ("1420", "Pinckney Dr", "Tillery Court")] {
-        assert_eq!(pin(ask(&geo, n, street, Some(cross), vec![]).await), None, "{n} {street} x {cross}");
+        let got = pin(ask(&geo, n, street, Some(cross), vec![]).await);
+        assert!(got.as_deref().is_none_or(|l| !l.contains("Harbor Valley")), "{n} {street} x {cross}: {got:?}");
     }
 }
 
@@ -137,13 +156,84 @@ async fn a_misheard_cross_street_across_the_county_says_nothing() {
 #[tokio::test]
 async fn a_word_that_is_no_town_does_not_undo_a_good_match() {
     let (_d, geo) = town();
-    let at = |cross: Option<&str>| {
-        let mention = LocationMention { text: "1420 Harbor Valley Rd".into(), house_number: Some("1420".into()), street: Some("Harbor Valley Rd".into()), city: Some("Bonanza".into()), cross_streets: cross.map(str::to_string).into_iter().collect(), ..Default::default() };
+    let said = |city: &str, cross: Option<&str>| {
+        let mention = LocationMention { text: "1420 Harbor Valley Rd".into(), house_number: Some("1420".into()), street: Some("Harbor Valley Rd".into()), city: Some(city.into()), cross_streets: cross.map(str::to_string).into_iter().collect(), ..Default::default() };
         let geo = &geo;
         async move { geo.resolve(&GeoQuery { mention, ..Default::default() }).await.unwrap().unwrap().confidence }
     };
-    assert!(at(Some("Tillery Court")).await > 0.9);
-    assert!(at(None).await < 0.6, "nothing speaks against it being in another town");
+    assert!(said("Bonanza", Some("Tillery Court")).await > 0.9);
+    assert!(said("Bonanza", None).await < MIN, "nothing speaks against it being in another town");
+    assert!((MIN..0.7).contains(&said("Bonanza", Some("Zumba Pickle")).await), "an address, a stray word and a cross street");
+    assert!(said("Bonanza", Some("Marigold Lane")).await < MIN, "the cross street isn't there either");
+    assert!(said("West", None).await > 0.9 && said("Street", None).await > 0.9);
+}
+
+#[tokio::test]
+async fn an_interchange_is_one_place() {
+    let (_d, geo) = town();
+    let at = async |a: &str, b: &str| {
+        let mention = LocationMention { text: format!("{a} and {b}"), street: Some(a.into()), cross_streets: vec![b.into()], ..Default::default() };
+        geo.resolve(&GeoQuery { mention, ..Default::default() }).await.unwrap().unwrap()
+    };
+    let near = at("Northbound Marigold Turnpike", "Fernhollow Highway").await;
+    assert!(near.confidence > 0.9 && (300.0..900.0).contains(&near.radius_m), "{near:?}");
+    let far = at("Marigold Turnpike", "Oakmeadow Highway").await;
+    assert!(far.confidence < 0.6, "they meet twice, kilometres apart: {far:?}");
+}
+
+#[tokio::test]
+async fn a_box_area_does_not_undo_a_crossing_that_was_heard() {
+    let (_d, geo) = town();
+    let at = async |a: &str, b: &str| {
+        let mention = LocationMention { text: format!("{a} and {b}"), street: Some(a.into()), cross_streets: vec![b.into()], ..Default::default() };
+        pin(geo.resolve(&GeoQuery { mention, boxed: vec![(39.0, -77.0), (39.001, -77.0)], ..Default::default() }).await.unwrap())
+    };
+    assert_eq!(at("Marigold Turnpike", "Quillfeather Boulevard").await.as_deref(), Some("Marigold Tpke & Quillfeather Blvd"));
+    // One was heard, and of all it meets only this one sounds like the other.
+    assert!(at("Quill Father Boulevard", "Marigold Turnpike").await.is_some());
+    assert_eq!(at("Killfetter Boulevard", "Mary Goal Turnpike").await, None, "neither was heard");
+}
+
+#[tokio::test]
+async fn a_short_cross_street_stands_in_for_a_garbled_address() {
+    let (_d, geo) = town();
+    let p = ask(&geo, "8412", "Zumba Pickle Ave", Some("Leopard Court"), vec![]).await.unwrap();
+    assert!(p.label.starts_with("Leopard Ct") && (MIN..0.7).contains(&p.confidence) && p.radius_m >= 150.0, "{p:?}");
+    // One that only sounds alike, or runs on for miles, says nothing of a house.
+    assert_eq!(pin(ask(&geo, "8412", "Zumba Pickle Ave", Some("Leotard Court"), vec![]).await), None);
+    assert_eq!(pin(ask(&geo, "8412", "Zumba Pickle Ave", Some("Marigold Turnpike"), vec![]).await), None);
+}
+
+#[tokio::test]
+async fn a_comma_in_the_name_of_a_road() {
+    let (_d, geo) = town();
+    let at = async |transcript: &str, a: &str| {
+        let mention = LocationMention { text: format!("{a} and Marigold Turnpike"), street: Some(a.into()), cross_streets: vec!["Marigold Turnpike".into()], ..Default::default() };
+        pin(geo.resolve(&GeoQuery { mention, transcript: transcript.into(), ..Default::default() }).await.unwrap())
+    };
+    assert_eq!(at("Northbound Hartwell, Tillery Parkway, after Marigold Turnpike.", "Tillery Parkway").await.as_deref(), Some("Hartwell Tillery Pkwy & Marigold Tpke"));
+    // There is a street of the shorter name, so the word before the comma is its own.
+    assert_eq!(at("Hartwell, Quillfeather Boulevard and Marigold Turnpike.", "Quillfeather Boulevard").await.as_deref(), Some("Quillfeather Blvd & Marigold Tpke"));
+    assert_ne!(at("Engine 5, Tillery Parkway and Marigold Turnpike.", "Tillery Parkway").await.as_deref(), Some("Hartwell Tillery Pkwy & Marigold Tpke"), "only half of the name");
+}
+
+#[tokio::test]
+async fn a_street_listed_twice_is_no_rival_of_itself() {
+    let (_dir, geo) = town();
+    let p = ask(&geo, "19310", "Lanternhouse Road", None, vec![]).await.unwrap();
+    assert!(p.label == "19310 Lanternhouse Road" && p.confidence > 0.9, "{p:?}");
+}
+
+#[tokio::test]
+async fn a_town_in_the_name_of_a_road_was_not_said() {
+    let (_d, geo) = town();
+    let at = |transcript: &str| {
+        let mention = LocationMention { text: "7332 Harborside Head Hwy".into(), house_number: Some("7332".into()), street: Some("Harborside Head Hwy".into()), city: Some("Harborside".into()), ..Default::default() };
+        let (geo, transcript) = (&geo, transcript.to_string());
+        async move { geo.resolve(&GeoQuery { mention, transcript, ..Default::default() }).await.unwrap().map_or(0.0, |p| p.confidence) }
+    };
+    assert!(at("Rescue Local, 7332, Harborside Head Hwy, Engine 821.").await > 0.9);
+    assert!(at("7332 Harborside Head Hwy in Harborside, Engine 821.").await < 0.6, "the town was named as well, and is far away");
 }
 
 #[tokio::test]

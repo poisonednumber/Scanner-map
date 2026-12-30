@@ -70,8 +70,31 @@ fn freeway(c: &Captures, said: &str) -> String {
     // "Northbound" stays out: beside a number it would be taken for the whole name.
     format!("{}{class}{} between {} and {}", if part(1).to_lowercase().contains("bound") { "" } else { "loop, " }, &c[3], road(a), road(b))
 }
+/// Whether "Carl" in "4200 Hartford Road, room 103, Carl Street, Tillery Drive" can be nothing but "Cross".
+fn is_cross(address: &str, between: &str, word: &str) -> bool {
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:cross|and|at|to|near|from|between|street|st|avenue|ave|road|rd|drive|dr|lane|ln|court|ct)\b"));
+    // "4200 Hartford Road, 4300 Elm Street" is a second address. "Room 103, Carl Street" is not.
+    static NUMBER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:^|\b([a-z]+)\.?),? #?\d+,?$"));
+    static FLAT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:number|no|unit|room|apartment|apt|suite|floor|building|lot|bed|department)$"));
+    let is_numbered = NUMBER.captures(between.trim_end()).is_some_and(|c| c.get(1).is_none_or(|w| !FLAT.is_match(w.as_str())));
+    word != "Cross" && !address.contains(word) && !OTHER.is_match(between) && !is_numbered
+}
 /// Crews are read out right after the place.
 static UNIT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:Ambulance|Engine|Paramedic|Medic|Truck|Rescue|Tower|Squad|Ladder|Battalion|Chief|Box|Respon\w+|Personal|Local)\b"));
+
+/// "Ambient 742, proceed", "Amlon 742, Bravo", "Matic 731": the crews of a fire channel as speech engines write them. Any word that
+/// starts like "ambulance" is one, but for those that are words people do say before a number.
+pub fn crews(said: &str) -> Cow<'_, str> {
+    const WORDS: &[&str] = &["american", "amtrak", "amoco", "amherst", "amber", "amy", "amen", "amanda", "among", "amid", "amazon", "amelia", "ambassador", "ambulance", "ambulances", "ambulatory"];
+    static CREW: LazyLock<Regex> = LazyLock::new(|| re(r"(\b\d{4,5} )?\b(?:(Am[a-z']{2,10}|Annual|Anvil|Antelope|Anneville|Analyst|Angulan(?:ce)?|Anilance|Abulance|Avalon)|(Matic|Madic|Madx|Medec|Medric|Medican|Medick)) (\d{3})([A-Z]?(?:[,.?]|$| (?:and|is|on|to|in|respond|proceed)))"));
+    CREW.replace_all(said, |c: &Captures| {
+        // "2600 Amherst 704" is some address.
+        if c.get(1).is_some() || c.get(2).is_some_and(|w| WORDS.contains(&w.as_str().to_lowercase().as_str())) {
+            return c[0].to_string();
+        }
+        format!("{} {}{}", if c.get(2).is_some() { "Ambulance" } else { "Medic" }, &c[4], &c[5])
+    })
+}
 
 pub fn mend(said: &str) -> Cow<'_, str> {
     static CUT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,3}), [Oo0](\d), ([A-Z][a-z])"));
@@ -93,6 +116,13 @@ pub fn mend(said: &str) -> Cow<'_, str> {
         let name = r"(?:[A-Z][A-Za-z']+ ){1,3}";
         let heard = r"(?:(?:Cross(?:y|er|ley|hut|hick|ring|roop|street|fit|Fit|t Street|t St\.?| Chute| Trip)|Crawford)|(?:Ross|Croft|Off|Prof|Proff|Crawl|Grass|Mme|Room Cross|South Cross|Frost|Crop|Corp|Crock|Rock|Crash|Crest|Christ|Crabbe|Crosby|Corral|Carrush|Crocourt|Grush|Cuff|Call|Carr) (?:Street|St\b\.?))";
         re(&format!(r"(\b\d{{2,5}},? (?:{name}|\d{{1,3}}(?:st|nd|rd|th) ){kind}\b\.?(?:,? (?:[Nn]umber|[Uu]nit|[Nn]o\.?|[Aa]partment),? [A-Z]?\d+(?: [A-Z]\b)?)?),? {heard},? ((?:{name}|\d{{1,3}}(?:st|nd|rd|th) ){kind}\b)"))
+    });
+    // Whatever it was heard as, "Carl Street" or "Craw St. of": one word and "Street" between a whole address and another
+    // road is what is left of "Cross Street", also after the flat: "4200 Hartford Road, room 103, Carl St, Tillery Drive".
+    static WORD: LazyLock<Regex> = LazyLock::new(|| {
+        let kind = "(?:Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Place|Pl|Terrace|Way|Circle|Street|St|Highway|Hwy|Pike|Parkway|Pkwy|Turn)";
+        let road = format!(r"(?:[A-Z][A-Za-z']+ ){{1,3}}{kind}\b");
+        re(&format!(r"(\b\d{{3,5}},? {road})\.?([^.]{{0,45}}?)[,.]? ([A-Z][a-z]+) (?:Street|Strait|St)\b\.?,?(?: of)?,? ({road})"))
     });
     static CROSS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bcross (?:street|st|3)\b"));
     // The street right before "Cross Street", after its number.
@@ -117,7 +147,8 @@ pub fn mend(said: &str) -> Cow<'_, str> {
     apply(&MEDIC, &|c, _| medic(c));
     apply(&ROSS, &|c, _| format!("{} Cross Street, {}", &c[1], &c[2]));
     apply(&HALF, &|c, _| format!("{}, Cross Street, {}", &c[1], &c[2]));
-    if !CROSS.is_match(said) && !ROSS.is_match(said) && !HALF.is_match(said) {
+    apply(&WORD, &|c, _| if is_cross(&c[1], &c[2], &c[3]) { format!("{}{}, Cross Street, {}", &c[1], &c[2], &c[4]) } else { c[0].to_string() });
+    if !CROSS.is_match(said) && !WORD.is_match(said) && !ROSS.is_match(said) && !HALF.is_match(said) {
         return out;
     }
     // "52, O1, Hartford" is 5201. A box area is read the same way, but no name follows that.
@@ -133,6 +164,16 @@ pub fn mend(said: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crew_by_any_name() {
+        for (said, want) in [
+            ("Ambient 742, proceed on 7 Alpha 1", "Ambulance 742, proceed on 7 Alpha 1"), ("Engine 712 and Amlon 742, Bravo, respond", "Engine 712 and Ambulance 742, Bravo, respond"), ("Matic 731 on scene", "Medic 731 on scene"), ("ALS1, Amlon 742, respond", "ALS1, Ambulance 742, respond"),
+            ("Amtrak 742, copy", "Amtrak 742, copy"), ("2600 Amberly 704, respond", "2600 Amberly 704, respond"), ("the ambient 70 degrees", "the ambient 70 degrees"), ("Amos 42, copy", "Amos 42, copy"), ("Ambulance 742, copy", "Ambulance 742, copy"),
+        ] {
+            assert_eq!(crews(said), want, "{said}");
+        }
+    }
 
     #[test]
     fn only_where_there_is_no_doubt() {
@@ -161,6 +202,12 @@ mod tests {
             ("4200 Hartford Road, Number 3, Frost Street, Tillery Drive", "4200 Hartford Road, Number 3, Cross Street, Tillery Drive"),
             ("4200 Hartford Road, Call Street Tillery Court, BLS", "4200 Hartford Road, Cross Street, Tillery Court, BLS"),
             ("Hartford Road and Frost Street, Tillery Drive", "Hartford Road and Frost Street, Tillery Drive"),
+            ("4200 Hartford Road, Room 103, Carl St, Tillery Drive, BLS", "4200 Hartford Road, Room 103, Cross Street, Tillery Drive, BLS"),
+            ("4200 Hartford Road, 8th floor, Craw Street of Tillery Drive, BLS", "4200 Hartford Road, 8th floor, Cross Street, Tillery Drive, BLS"),
+            ("4200 Hartford Road, 4300 Elm Street, Tillery Drive", "4200 Hartford Road, 4300 Elm Street, Tillery Drive"),
+            ("4200 Hartford Road at Elm Street, Tillery Drive", "4200 Hartford Road at Elm Street, Tillery Drive"),
+            ("4200 Hartford Road, number 3, Cross Street, Elm Street, Tillery Drive", "4200 Hartford Road, number 3, Cross Street, Elm Street, Tillery Drive"),
+            ("4200 Hartford Road, Hartford Street, Tillery Drive", "4200 Hartford Road, Hartford Street, Tillery Drive"),
             ("4200 Hartford Road, Crosswood Drive", "4200 Hartford Road, Crosswood Drive"),
             ("4200 Crawford Drive, sick person", "4200 Crawford Drive, sick person"),
             ("Engine 74, Ross Street, Tillery Drive", "Engine 74, Ross Street, Tillery Drive"),

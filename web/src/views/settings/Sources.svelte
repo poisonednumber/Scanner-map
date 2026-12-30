@@ -21,11 +21,14 @@
   let kind = $state<Kind | null>(saved<Kind | null>('setup-recorder', null))
   let sameComputer = $state(/^(localhost|127\.)/.test(location.hostname))
   let key = $state(''), making = $state(false)
+  // SDRTrunk 2 lets us in; older ones send calls themselves.
+  let sends = $state(false), here = $state.raw<{ kind: 'trunk_recorder_pro' | 'sdrtrunk'; url: string }[]>([])
   let url = $state('http://'), token = $state(''), path = $state(''), system = $state(''), remove = $state(false)
   const started = Date.now()
   async function load() { try { const r = await api<{ sources: SourceInfo[]; uploadUrls: string[] }>('/sources'); sources = r.sources; urls = r.uploadUrls; error = ''; loaded = true; if (r.sources.some((s) => s.lastCallAt)) received = true } catch (e) { error = message(e) } }
   onMount(() => {
     void load()
+    api<{ found: typeof here }>('/sources/found').then((r) => { here = r.found }).catch(() => { /* the address can still be typed */ })
     const stop = [live.on('call_added', () => { if (!received) { received = true; void load() } }), live.on('status_changed', load)], t = setInterval(load, 15_000)
     return () => { stop.forEach((f) => f()); clearInterval(t) }
   })
@@ -34,9 +37,11 @@
     // The list holds full upload addresses; most recorders add the path themselves.
     return (urls.find((u) => isLocal(u) === sameComputer) ?? urls[0] ?? location.origin).replace(/\/api\/call-upload$/, '')
   })
-  async function choose(k: Kind) { kind = k; save('setup-recorder', k); key = '' }
+  const links = $derived(settings.draft ? [...settings.draft.ingest.trunkRecorderPro, ...settings.draft.ingest.sdrtrunk].map((s) => s.url) : [])
+  const spotted = $derived(here.filter((h) => !links.includes(h.url)))
+  async function choose(k: Kind) { const at = spotted.find((h) => h.kind === k); url = at?.url ?? 'http://'; token = ''; sends = false; kind = k; save('setup-recorder', k); key = '' }
   async function makeKey() { making = true; const r = await ui.attempt(() => post<{ key: string }>('/keys', { name: kinds[kind!] })); if (r) key = r.key; making = false }
-  const addTrp = () => ui.attempt(() => settings.change((c) => { c.ingest.trunkRecorderPro.push({ enabled: true, url: url.trim().replace(/\/+$/, ''), token: token.trim() }) }), 'Connected. Calls will appear as they happen.').then(() => { url = 'http://'; token = ''; setTimeout(load, 1500) })
+  const addLink = () => ui.attempt(() => settings.change((c) => { c.ingest[kind === 'sdrtrunk' ? 'sdrtrunk' : 'trunkRecorderPro'].push({ enabled: true, url: url.trim().replace(/\/+$/, ''), token: token.trim() }) }), 'Connected. Calls will appear as they happen.').then(() => { url = 'http://'; token = ''; setTimeout(load, 1500) })
   const addFolder = () => ui.attempt(() => settings.change((c) => { c.ingest.folders.push({ enabled: true, path: path.trim(), systemName: system.trim(), deleteAfterImport: remove }) }), 'Watching the folder').then(() => { path = ''; setTimeout(load, 1500) })
   const trConfig = $derived(JSON.stringify({ plugins: [{ name: 'rdioscanner_uploader', library: 'librdioscanner_uploader.so', server: base, systems: [{ shortName: 'your-short-name', apiKey: key || 'your-key', systemId: 1 }] }] }, null, 2))
   const stateNames = { live: 'Receiving', idle: 'Quiet', error: 'Problem', waiting: 'Waiting for the first call' }
@@ -48,6 +53,7 @@
     <h3>Add a recorder</h3>
   {/if}
   {#if wizard}<details class="notice"><summary><strong>Used Scanner Map before?</strong> Bring your old calls and settings over</summary><OldCopy /></details>{/if}
+  {#each spotted as h (h.url)}<div class="notice good row wrap"><span class="grow"><strong>{kinds[h.kind]}</strong> is running on this computer.</span><button class="btn primary" disabled={settings.saving} onclick={async () => { await choose(h.kind); if (h.kind === 'trunk_recorder_pro') void addLink() }}>{h.kind === 'sdrtrunk' ? 'Set it up' : 'Connect'}</button></div>{/each}
   <div class="kinds" role="radiogroup" aria-label="What records your radio?">
     {#each Object.keys(about) as k (k)}<button role="radio" aria-checked={kind === k} onclick={() => choose(k as Kind)}><strong>{k === 'folder' ? 'A folder of recordings' : kinds[k]}</strong><span class="small">{about[k as Kind]}</span></button>{/each}
   </div>
@@ -56,7 +62,14 @@
     <ol><li>Start Trunk Recorder Pro and open its page in your browser.</li><li>Copy the address from the top of the browser, up to and including the number after the colon. On this computer it's usually <button class="link mono" onclick={() => (url = 'http://127.0.0.1:8080')}>http://127.0.0.1:8080</button>.</li><li>Paste it below, press Try it first, then Connect.</li></ol>
     <Field label="Its web address" hint="If it runs on another computer, use that computer's address, like http://192.168.1.20:8080"><input class="input" type="url" bind:value={url} /></Field>
     <Field label="Access token" hint="Only if its sign-in is on."><input class="input" type="password" autocomplete="off" bind:value={token} /></Field>
-    <div class="row wrap"><button class="btn primary" disabled={url.length < 11 || settings.saving} onclick={addTrp}>Connect</button><Test what="source" label="Try it first" body={() => ({ enabled: true, url: url.trim(), token: token.trim() })} /></div>
+    <div class="row wrap"><button class="btn primary" disabled={url.length < 11 || settings.saving} onclick={addLink}>Connect</button><Test what="source" label="Try it first" body={() => ({ kind, enabled: true, url: url.trim(), token: token.trim() })} /></div>
+  {:else if kind === 'sdrtrunk' && !sends}
+    <p>Scanner Map connects to SDRTrunk's own web server and fetches the calls itself. You also get live sound and see who is talking. This needs SDRTrunk 2.</p>
+    <ol><li>In SDRTrunk, open its settings. Under <b>Services</b>, choose <b>Web Server</b> and tick <b>Enable the web server</b>.</li><li>Choose <b>Web Accounts</b> below it. Press <b>New Account</b>, give it any name and the role <b>Listener</b>. It shows a temporary password.</li><li>Open SDRTrunk's own web page at the address below, sign in with that name and password, and choose a new password. Until then its token doesn't work.</li><li>Back in Web Accounts, select that account, press <b>New API Token</b> and copy the token.</li><li>Paste it below, press Try it first, then Connect.</li></ol>
+    <Field label="Its web address" hint="On this computer it's usually http://127.0.0.1:8080. If SDRTrunk runs on another computer, let its web server listen on all addresses and use that computer's address."><input class="input" type="url" bind:value={url} placeholder="http://127.0.0.1:8080" /></Field>
+    <Field label="API token"><input class="input" type="password" autocomplete="off" bind:value={token} /></Field>
+    <div class="row wrap"><button class="btn primary" disabled={url.length < 11 || !token.trim() || settings.saving} onclick={addLink}>Connect</button><Test what="source" label="Try it first" body={() => ({ kind, enabled: true, url: url.trim(), token: token.trim() })} /></div>
+    <p><button class="link" onclick={() => (sends = true)}>I have SDRTrunk 1, or it should send its calls here</button></p>
   {:else if kind === 'folder'}
     <Field label="Folder on this computer" hint="Looks for audio with Trunk Recorder details beside it, or SDRTrunk file names."><input class="input" placeholder="C:\Recordings" bind:value={path} /></Field>
     <Field label="System name" hint="Used when the files don't say."><input class="input" bind:value={system} /></Field>
@@ -73,6 +86,7 @@
       {#if !sameComputer && /\/\/(localhost|127\.)/.test(base)}<p class="notice warn">Put this computer's network address in place of localhost, or the recorder won't find it.</p>{/if}
     {/if}
     {#if kind === 'sdrtrunk'}
+      <p class="small"><button class="link" onclick={() => (sends = false)}>Connect to SDRTrunk 2 instead</button></p>
       <h4>2. Add Scanner Map in SDRTrunk</h4>
       <ol><li>Open the Playlist Editor and choose the <b>Streaming</b> tab.</li><li>Press <b>New</b> and choose <b>Rdio Scanner</b>. Scanner Map understands the same format.</li><li>Fill in <b>Name</b> (Scanner Map, for example), the <b>API Key</b> and the <b>RdioScanner URL</b> from step 1.</li><li><b>System ID</b> can be any number, but use a different one for each radio system.</li><li>Switch on <b>Enabled</b> and press <b>Save</b>.</li></ol>
       <h4>3. Choose what it sends</h4>
@@ -100,8 +114,9 @@
   {/if}
   {#if !wizard && settings.draft}
     {const g = $derived(settings.draft.ingest)}
-    {#if g.trunkRecorderPro.length || g.folders.length}<h3>Connections</h3>
+    {#if g.trunkRecorderPro.length || g.sdrtrunk.length || g.folders.length}<h3>Connections</h3>
       {#each g.trunkRecorderPro as s, i (i)}<div class="conn"><Toggle label="Trunk Recorder Pro" bind:checked={s.enabled} /><input class="input" aria-label="Address" bind:value={s.url} /><input class="input" type="password" autocomplete="off" aria-label="Access token" placeholder="Access token" bind:value={s.token} /><button class="btn icon" aria-label="Remove" onclick={() => (g.trunkRecorderPro = g.trunkRecorderPro.filter((_, n) => n !== i))}><Icon name="trash" size={17} /></button></div>{/each}
+      {#each g.sdrtrunk as s, i (i)}<div class="conn"><Toggle label="SDRTrunk" bind:checked={s.enabled} /><input class="input" aria-label="Address" bind:value={s.url} /><input class="input" type="password" autocomplete="off" aria-label="API token" placeholder="API token" bind:value={s.token} /><button class="btn icon" aria-label="Remove" onclick={() => (g.sdrtrunk = g.sdrtrunk.filter((_, n) => n !== i))}><Icon name="trash" size={17} /></button></div>{/each}
       {#each g.folders as s, i (i)}<div class="conn"><Toggle label="Folder" bind:checked={s.enabled} /><input class="input" aria-label="Folder" bind:value={s.path} /><input class="input" aria-label="System name" placeholder="System name" bind:value={s.systemName} /><button class="btn icon" aria-label="Remove" onclick={() => (g.folders = g.folders.filter((_, n) => n !== i))}><Icon name="trash" size={17} /></button></div>{/each}{/if}
     <h3>Which calls to keep</h3>
     <Field label="Shortest call, in seconds"><input class="input" type="number" min="0" step="0.1" value={g.minDurationMs / 1000} onchange={(e) => (g.minDurationMs = Math.round(Number(e.currentTarget.value) * 1000))} /></Field>

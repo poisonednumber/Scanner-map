@@ -3,6 +3,7 @@
   import CallDetail from '../components/CallDetail.svelte'
   import CallRow from '../components/CallRow.svelte'
   import Clock from '../components/Clock.svelte'
+  import OnAir from '../components/OnAir.svelte'
   import Pace from '../components/Pace.svelte'
   import Icon from '../components/Icon.svelte'
   import Pri from '../components/Pri.svelte'
@@ -331,7 +332,7 @@
 
   // Follow: the player picks what comes next, the map goes along.
   let follow = $state(false), followed = 0
-  function setFollow(on: boolean) { follow = on; if (on) { if (at !== null || span) golive(); close(); player.setLive(true); overlays.director = false } }
+  function setFollow(on: boolean) { follow = on; player.setFollowing(on); if (on) { if (at !== null || span) golive(); close(); player.setLive(true); overlays.director = false } }
   $effect(() => { const c = player.current; if (follow && c && c.id !== followed) { followed = c.id; if (c.placement) map?.fly(c.placement.lat, c.placement.lon, 14.5) } })
 
   /** Room the wall screen's buttons take at the top right, so the clock stays clear of them. */
@@ -537,6 +538,7 @@
       {#if moving}<MovePin bind:label bind:remember bind:room={moveRoom} found={(p) => { if (moving) { moving = { ...moving, lat: p.lat, lon: p.lon }; setTimeout(() => map?.fly(p.lat, p.lon, 16), ANSWERS_SHOWN_MS) } }} save={saveMove} cancel={() => { moving = null; stop = 'half' }} />{/if}
       {#if station && !moving && !panel && !asking}<StationCard {station} bottom={(phone && !wall ? sheetRoom : 0) + 40} close={() => (station = null)} />{/if}
       {#if map && overlays.on.speech && at === null && !moving && !panel && !asking}<Caption {map} units={overlays.on.units} />{/if}
+      {#if wall && !phone && !low && big.prefs.air}<div class="onair" style:left="{railOn && openNow.length ? RAIL : 10}px" style:right="{big.prefs.card ? wallCard + 20 : 10}px"><OnAir wall limit={5} /></div>{/if}
       {#if wall && big.tuning}<WallSettings hours={{ list: hoursList, now: span ? null : hours, pick: (h) => pickTime(String(h)) }} />{/if}
       {#if wall && big.prefs.card && (!shot || shot.key === AREA.key) && !paused}<WallNow />
       {:else if shot && big.prefs.card}{#key shot.key}<WallCard {shot} calls={mapped} places={overlays.on.places ? watched : []} />{/key}
@@ -560,6 +562,7 @@
   .pad { padding: 14px; } .when { padding: 10px 14px 0; }
   .tabs { padding: 0 10px 8px; gap: 6px; } .tabs button { flex: 1; min-height: 44px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--ink-2); font-weight: 600; touch-action: none; } .tabs [aria-pressed='true'] { color: var(--ink); border-color: var(--ink); } .tabs .hear { flex: 0 0 48px; display: grid; place-content: center; }
   .wallclock { position: absolute; z-index: 2; top: 10px; left: var(--from); right: var(--to); display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center; gap: 8px; pointer-events: none; }
+  .onair { position: absolute; z-index: 2; bottom: 40px; pointer-events: none; }
   /* Above the map they cover nothing. */
   .wallstrip { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px 16px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line-strong); }
   .wallstrip :global(strong) { font-size: 1.125rem; } .wallstrip :global(.name), .wallstrip :global(.what) { font-size: 0.8125rem; } .wallstrip :global(svg) { height: 0.75rem; } .wallstrip :global(time) { font-size: 1.375rem; }

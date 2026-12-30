@@ -18,6 +18,8 @@ const RADIO_LOST: i64 = 20 * MINUTE;
 const RADIO_SURE: i64 = 10 * MINUTE;
 /// The same kind of thing on the same channel is read out again within this time.
 const REREAD: i64 = 15 * MINUTE;
+/// The crew's own channel repeats a dispatch within this.
+const READ_BACK: i64 = 5 * MINUTE;
 /// Different kinds at one address this close together are usually one event.
 const TURNED_INTO: i64 = 20 * MINUTE;
 /// Two calls to the same long house number on different streets this close together are one, with a street heard wrong.
@@ -165,6 +167,7 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
     let kind = ex.category.as_deref().unwrap_or("other");
     let otherwise = if can_open(f, ex) { Verdict::New } else { Verdict::None };
     let mut maybe = vec![];
+    let mut read_back = vec![];
     for o in open {
         let i = &o.incident;
         let quiet = f.at - i.updated_at;
@@ -180,6 +183,8 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
             Match::Different if same_kind && f.at - i.opened_at < SAME_NUMBER && f.spot.same_words(&o.memory.spot) && (shared || same_crew(c, f, i)?) => return Ok(Verdict::One(i.id)),
             // The same crews to the same building: the flat was misheard once.
             Match::Different if same_kind && shared && f.at - i.opened_at < REREAD && f.spot.same_building(&o.memory.spot) => return Ok(Verdict::One(i.id)),
+            // The crew's channel reads the building back, and another flat was heard.
+            Match::Different if akin && f.role != TalkgroupRole::Dispatch && f.at - i.opened_at < READ_BACK && f.spot.same_building(&o.memory.spot) => read_back.push(i.id),
             // Crews repeating on their own channel what they were just sent to; the map couldn't tell where it is.
             Match::Different | Match::Near | Match::Unknown if shared && f.role != TalkgroupRole::Dispatch && f.pinned.is_none() && akin && f.at - i.opened_at < SAME_NUMBER => return Ok(Verdict::One(i.id)),
             Match::Same if shared => return Ok(Verdict::One(i.id)),
@@ -195,6 +200,9 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
             Match::Unknown if akin && f.at - i.opened_at < SAME_NUMBER && o.memory.sent_on == (f.system, f.tgid) && f.spot.same_name(&o.memory.spot) => maybe.push(i.id),
             _ => {}
         }
+    }
+    if let [one] = read_back[..] {
+        return Ok(Verdict::One(one));
     }
     if !maybe.is_empty() {
         return Ok(Verdict::Unclear(maybe, Box::new(otherwise)));
@@ -244,10 +252,12 @@ fn score(open: &[Open], o: &Open, f: &Facts, ex: &Extraction, leaving: bool, sha
         Match::Different | Match::Near if f.spot.same_door(&o.memory.spot) => Match::Same,
         p => p,
     };
+    // What another incident has word for word is no slip of this one.
+    let exact = open.iter().any(|x| x.incident.id != o.incident.id && f.spot.compare(&x.memory.spot) == Match::Same);
     let mut s = 0.0;
     s += 3.0 * f.units.iter().filter(|u| o.has(u.unit)).count().min(3) as f64;
     if !leaving {
-        s += match place { Match::Same => 4.0, Match::Different | Match::Near if f.at - o.incident.opened_at < SAME_NUMBER && (f.spot.misheard(&o.memory.spot) || f.spot.slip_of(&o.memory.spot)) => 3.0, Match::Near => 1.0, Match::Unknown => 0.0, Match::Different if f.spot.number.is_some() && o.memory.spot.number.is_some() => -ANOTHER_HOUSE, Match::Different => -2.0 };
+        s += match place { Match::Same => 4.0, Match::Different | Match::Near if f.at - o.incident.opened_at < SAME_NUMBER && !exact && (f.spot.misheard(&o.memory.spot) || f.spot.slip_of(&o.memory.spot)) => 3.0, Match::Near => 1.0, Match::Unknown => 0.0, Match::Different if f.spot.number.is_some() && o.memory.spot.number.is_some() => -ANOTHER_HOUSE, Match::Different => -2.0 };
     }
     // Other crews talking among themselves, as on a channel for everybody.
     let strangers = !f.units.is_empty() && f.units.iter().all(|u| u.status.is_none() && !o.has(u.unit)) && o.incident.units.iter().any(|u| u.cleared_at.is_none());

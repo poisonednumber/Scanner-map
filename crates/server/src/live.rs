@@ -57,23 +57,31 @@ pub(crate) fn routes() -> Router<App> {
 }
 
 async fn upgrade(State(app): S, _: Viewer, Query(feed): Query<Feed>, headers: HeaderMap, ws: WebSocketUpgrade) -> Result<Response, ApiError> {
-    // Browsers let any page open a socket here; only our own may.
+    own_page(&headers)?;
+    Ok(ws.on_upgrade(move |socket| run(app, headers, socket, feed.reader == "app")))
+}
+
+/// Browsers let any page open a socket here; only our own may.
+pub(crate) fn own_page(headers: &HeaderMap) -> Result<(), ApiError> {
     let text = |h: header::HeaderName| headers.get(h).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
     let (origin, host) = (text(header::ORIGIN), text(header::HOST));
     if !origin.is_empty() && origin.split_once("://").map(|(_, h)| h) != Some(host.as_str()) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "Open the live feed from Scanner Map's own page."));
     }
-    Ok(ws.on_upgrade(move |socket| run(app, headers, socket, feed.reader == "app")))
+    Ok(())
 }
 
 async fn run(app: App, headers: HeaderMap, mut socket: WebSocket, for_app: bool) {
     let mut events = app.bus.subscribe();
+    // Who is talking changes all the time, so only a page that shows it is told.
+    let mut air = false;
     let mut pocket = for_app.then(Pocket::default);
     let mut ping = tokio::time::interval(Duration::from_secs(if for_app { APP_BEAT_S } else { PING_S }));
     loop {
         tokio::select! {
             event = events.recv() => match event {
                 Ok(e) => {
+                    if !air && matches!(e, Event::OnAir(_)) { continue }
                     if pocket.as_mut().is_some_and(|p| !p.wants(&e)) { continue }
                     let Ok(text) = serde_json::to_string(&e) else { continue };
                     if send(&mut socket, Message::Text(text.into())).await.is_err() { return }
@@ -86,18 +94,27 @@ async fn run(app: App, headers: HeaderMap, mut socket: WebSocket, for_app: bool)
                 let beat = if for_app { Message::Text(r#"{"type":"beat"}"#.into()) } else { Message::Ping(Default::default()) };
                 if !may_watch(&app, &headers).await || send(&mut socket, beat).await.is_err() { return }
             }
-            msg = socket.recv() => match msg { Some(Ok(Message::Close(_)) | Err(_)) | None => return, _ => {} },
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+                Some(Ok(Message::Text(t))) if t.as_str() == "on-air" => {
+                    air = true;
+                    let Ok(text) = serde_json::to_string(&Event::OnAir(Box::new(app.on_air.now()))) else { continue };
+                    if send(&mut socket, Message::Text(text.into())).await.is_err() { return }
+                }
+                Some(Ok(Message::Text(t))) if t.as_str() == "on-air off" => air = false,
+                _ => {}
+            },
             () = app.restart.cancelled() => return,
         }
     }
 }
 
 /// Someone signed out or removed in the meantime stops seeing things.
-async fn may_watch(app: &App, headers: &HeaderMap) -> bool {
+pub(crate) async fn may_watch(app: &App, headers: &HeaderMap) -> bool {
     app.cfg.get().web.access == "open" || matches!(current(app, headers).await, Ok(Some(_)))
 }
 
-async fn send(socket: &mut WebSocket, m: Message) -> Result<(), ()> {
+pub(crate) async fn send(socket: &mut WebSocket, m: Message) -> Result<(), ()> {
     tokio::time::timeout(Duration::from_secs(10), socket.send(m)).await.map_err(drop)?.map_err(drop)
 }
 

@@ -1,3 +1,4 @@
+import type { HeardPlate } from './plates'
 // Mirrors crates/core/src/model.rs, events.rs, config.rs and docs/API.md.
 export type Service = 'police' | 'fire' | 'ems' | 'public_works' | 'other'
 export type Priority = 'p1' | 'p2' | 'p3' | 'p4'
@@ -63,8 +64,15 @@ export interface CheckupFix {
 export interface AlertHit { id: number; at: number; ruleId: number; ruleName: string; title: string; body: string; callId: number | null; incidentId: number | null; sound: boolean }
 export interface ProgressInfo { job: string; label: string; fraction: number | null; done: boolean; error: string | null }
 
+/** A call somebody is talking on. */
+export interface OnAirCall { key: string; systemId: number | null; systemName: string; tgid: number; label: string; service: Service; startedAt: number; freqHz: number | null; site: string | null; emergency: boolean; radioId: number | null; speaker: string | null }
+/** `live`: the systems that can be heard as they speak. */
+export interface OnAirNow { calls: OnAirCall[]; live: number[] }
+export interface RecorderPart { name: string; ok: boolean; detail: string }
+export interface RecorderHealth { program: string; version: string; receivers: RecorderPart[]; sites: RecorderPart[]; troubles: { key: string; level: 'info' | 'warn' | 'error'; text: string; fix: string }[] }
 export type LiveEvent =
   | { type: 'call_added'; data: Call }
+  | { type: 'on_air'; data: OnAirNow }
   | { type: 'call_updated'; data: Call }
   | { type: 'call_removed'; data: { id: number } }
   | { type: 'incident_removed'; data: { id: number } }
@@ -134,7 +142,7 @@ export interface Config {
   site: { name: string; lat: number; lon: number; zoom: number; timezone: string; counties: County[] }
   remote: { way: string; token: string; public: boolean }
   web: { bind: string; port: number; uploadPorts: number[]; publicUrl: string; access: string; sessionDays: number; mapStyleUrl: string; defaultTheme: string; streams: Stream[] }
-  ingest: { trunkRecorderPro: TrpSource[]; folders: FolderSource[]; dedupeWindowMs: number; minDurationMs: number; liveMaxAgeMin: number }
+  ingest: { trunkRecorderPro: TrpSource[]; sdrtrunk: TrpSource[]; folders: FolderSource[]; dedupeWindowMs: number; minDurationMs: number; liveMaxAgeMin: number }
   speech: SpeechConfig
   tones: { enabled: boolean; known: { label: string; freqsHz: number[]; toleranceHz: number }[] }
   ai: AiConfig
@@ -172,7 +180,7 @@ export interface Accuracy {
   textsFixed: number; pinsMoved: number; checkup: { looked: number; found: number; applied: number; dismissed: number }
 }
 export interface SummaryItem { priority: Priority; title: string; detail: string; at: number; callId: number | null; incidentId: number | null }
-export interface SearchResult { places: PlacementAlt[]; calls: Call[]; incidents: Incident[]; units: Unit[]; talkgroups: Talkgroup[] }
+export interface SearchResult { places: PlacementAlt[]; calls: Call[]; incidents: Incident[]; units: Unit[]; talkgroups: Talkgroup[]; plates?: HeardPlate[] }
 export interface EngineChoice { model: string; name: string; accel: string; reason: string; speed: string; sizeBytes: number; memoryMb: number }
 export interface Tier { id: string; name: string; reason: string; recommended: boolean; speech: EngineChoice | null; ai: EngineChoice | null; downloadBytes: number }
 export interface HardwareInfo {

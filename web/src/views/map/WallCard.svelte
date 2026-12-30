@@ -13,6 +13,7 @@
   import StageTag from '../../components/StageTag.svelte'
   import { adds, likelyThere } from '../../lib/stage'
   import { LIKELY, services, unitStatuses } from '../../lib/vocab'
+  import Said from '../../components/Said.svelte'
   // Everything known about what the wall screen's camera shows, kept current while it is on screen.
   let { shot, calls: known, places = [] }: { shot: Shot; calls: Map<number, Call>; places?: Place[] } = $props()
   const NEAR_MS = 5 * 60_000, COMING_MS = 90_000, LINES = 7, UNITS = 10
@@ -66,8 +67,8 @@
   {/if}
   {#if incident ? adds(incident) : call?.summary}<p class="sum">{#if incident?.summaryByAi}<span class="ai" title="Written by AI from the radio calls">AI</span>{/if}{incident?.summary ?? call?.summary}</p>{/if}
   <div class="talk" bind:this={box}>
-    {#each lines as l (l.key)}<p><time class="num dim">{clock(l.at)}</time><span>{#if l.who}<b class="who"><Speaker who={l.who} /></b>{/if}{l.text}</span></p>{/each}
-    {#each coming as c (c.id)}<p class="coming"><Icon name="listen" size={18} /><span><b>{c.tgLabel}</b> New radio traffic. {words(c)}</span></p>{/each}
+    {#each lines as l (l.key)}<p><time class="num dim">{clock(l.at)}</time><span>{#if l.who}<b class="who"><Speaker who={l.who} /></b>{/if}<Said text={l.text} /></span></p>{/each}
+    {#each coming as c (c.id)}<p class="coming"><Icon name="listen" size={18} /><span><b>{c.tgLabel}</b> New radio traffic. <Said text={words(c)} /></span></p>{/each}
   </div>
 </section>
 <style>

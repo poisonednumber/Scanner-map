@@ -1,4 +1,5 @@
 // The mock's side of what version 3 added: replay, hot spots, bulk delete, sharing, sign-ins, storage, Discord and push.
+import { bare, plates, type HeardPlate } from '../src/lib/plates'
 import type { ChannelPlan, ServerChannel, ServerChannels, CheckupFix, CheckupInfo, Moved, Call, SignIn, StorageInfo } from '../src/lib/types'
 import * as w from './world'
 
@@ -14,6 +15,26 @@ export function filter(q: URLSearchParams): Call[] {
     && (!has('service') || c.service === q.get('service')) && (!has('category') || c.category === q.get('category')) && (!has('priority') || c.priority === q.get('priority')) && (!has('mapped') || !!c.placement) && (!has('starred') || c.starred)
     && (!has('radio') || c.sources.some((s) => s.radioId === n('radio'))) && (!has('incident') || c.incidentId === n('incident')) && (!has('system') || c.systemId === n('system')) && (!q.getAll('tg').length || q.getAll('tg').includes(`${c.systemId}:${c.tgid}`))
     && (!has('q') || `${c.transcript} ${c.placement?.label ?? ''}`.toLowerCase().includes(q.get('q')!.toLowerCase())))
+}
+function heardPlates(): HeardPlate[] {
+  const by = new Map<string, HeardPlate>()
+  for (const c of all().toSorted((a, b) => a.startedAt - b.startedAt)) for (const p of plates(c.transcript)) {
+    const plate = bare(p.plate), h = by.get(plate) ?? { plate, state: null, calls: 0, times: 0, firstAt: c.startedAt, lastAt: 0 }
+    by.set(plate, { ...h, state: p.state ?? h.state, calls: h.calls + 1, times: h.times + (c.startedAt - h.lastAt > 6 * 3_600_000 ? 1 : 0), lastAt: c.startedAt })
+  }
+  return [...by.values()].sort((a, b) => b.lastAt - a.lastAt)
+}
+export function plateList(q: URLSearchParams) {
+  const only = q.get('only')?.split(','), want = bare(q.get('q') ?? '').toUpperCase()
+  const l = heardPlates().filter((p) => (!only || only.includes(p.plate)) && p.plate.includes(want) && (q.get('sort') !== 'often' || p.times > 1))
+  const inc = (plate: string) => { const ids = new Set(all().filter((c) => plates(c.transcript).some((p) => bare(p.plate) === plate)).map((c) => c.incidentId)); return [...w.incidents.values()].filter((i) => ids.has(i.id)).sort((a, b) => b.openedAt - a.openedAt).slice(0, 6) }
+  return { plates: only ? l.map((p) => ({ ...p, incidents: inc(p.plate) })) : l, total: l.length }
+}
+export function plateOne(plate: string) {
+  const l = heardPlates(), heard = l.find((p) => p.plate === plate)
+  if (!heard) return null
+  const calls = all().filter((c) => plates(c.transcript).some((p) => bare(p.plate) === plate)), ids = new Set(calls.map((c) => c.incidentId))
+  return { heard, calls, incidents: [...w.incidents.values()].filter((i) => ids.has(i.id)), similar: l.filter((p) => p !== heard && p.plate.length === plate.length && [...p.plate].filter((x, n) => x !== plate[n]).length === 1) }
 }
 export function hotspots(q: URLSearchParams) {
   const [from, to] = span(q, 168), spots = new Map<string, Call[]>()

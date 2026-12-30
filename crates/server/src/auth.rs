@@ -33,6 +33,8 @@ pub struct User {
 
 /// May look at things. Nobody in particular when viewing is open to all.
 pub struct Viewer(pub Option<User>);
+/// Signed in, even where viewing is open to all.
+pub struct Member;
 /// May change things.
 pub struct Admin(pub User);
 /// An admin, or whoever is setting this up for the first time with the setup code.
@@ -46,6 +48,12 @@ impl FromRequestParts<App> for Viewer {
             return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Sign in to see this."));
         }
         Ok(Self(user))
+    }
+}
+impl FromRequestParts<App> for Member {
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, ApiError> {
+        current(app, &parts.headers).await?.map(|_| Self).ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "Sign in to look up license plates."))
     }
 }
 impl FromRequestParts<App> for Admin {

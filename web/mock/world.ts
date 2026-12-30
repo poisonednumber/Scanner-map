@@ -231,9 +231,30 @@ export function step(to: number) {
     if (rnd() < 0.09) chatter(simNow)
   }
 }
+/** One made-up car, heard in three incidents and once in passing. */
+function plateStory(now: number) {
+  const DAY = 24 * 60 * MIN, wisconsin = scenes.find((s) => s.type === 'Suspicious vehicle')!
+  const tell = (at: number, s: Scene, closed: boolean, ...lines: string[]) => {
+    const u = unitByName(s.units[0]!, 'police', s.tgid)
+    const inc: Incident = {
+      id: nextInc++, openedAt: at, updatedAt: at, closedAt: closed ? at + 35 * MIN : null, closeReason: closed ? 'radio' : null, incidentType: s.type, category: s.cat, priority: s.pri, status: closed ? 'closed' : 'on_scene', service: 'police',
+      address: s.addr, placement: place(s), summary: s.note, summaryByAi: true, talkgroups: [talkgroups.find((t) => t.tgid === s.tgid)!.label], callCount: 0, units: [], pinned: false,
+    }
+    incidents.set(inc.id, inc)
+    const first = say(at, s, inc, [[null, `${s.units[0]}. ${s.type}. ${spoken(s.addr)}.`], [u, `${s.units[0]} copies.`]], { incidentType: s.type, category: s.cat, priority: s.pri, placement: place(s) })
+    log(inc.id, at, 'opened', `Opened: ${s.type} at ${s.addr}`, first.id)
+    if (!closed) setUnit(u, inc, 'on_scene', at + MIN, s)
+    lines.forEach((l, n) => say(at + (n + 2) * MIN, s, inc, [[u, l], [null, 'Copy.']]))
+  }
+  tell(now - 9 * DAY, { ...wisconsin, type: 'Hit and run', cat: 'crash', pri: 'p2', addr: '8200 Georgia Ave, Silver Spring', lat: 38.9925, lon: -77.0266, note: 'Struck a parked car and left' }, true, 'Witness has a gray Honda, Virginia tag Tom Nora William 4418, last seen northbound.')
+  tell(now - 3 * DAY, { ...wisconsin, type: 'Theft from vehicle', cat: 'theft', pri: 'p3', addr: '4800 block of Hampden Ln, Bethesda', lat: 38.9818, lon: -77.0985, note: 'Window broken, bag taken' }, true, 'Camera shows a gray Honda leaving, tag Tom Nora William 4418.')
+  say(now - DAY, wisconsin, null, [[unitByName('2 Baker 31', 'police', 202), 'Can you run Virginia, Tom Nora William 4413, on a gray Honda?'], [null, 'Stand by.']])
+  tell(now - 7 * MIN, { ...wisconsin, note: 'Gray Honda circling the garage, two people inside' }, false, 'Out with the vehicle. Virginia tag Tom Nora William 4418, occupied two times.')
+}
 export function start() {
   step(Date.now())
   while (runs.length < 5) open(Date.now() - rnd() * 6 * MIN)
+  plateStory(Date.now())
   // Faster than life, so there's always something moving on screen.
   setInterval(() => {
     const now = Date.now()

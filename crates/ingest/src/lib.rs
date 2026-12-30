@@ -3,12 +3,16 @@
 
 mod folder;
 mod lenient;
+mod line;
 mod record;
+mod sdrtrunk;
 pub mod talkgroups;
 mod trp;
+mod trp_now;
 mod upload;
 
 pub use folder::run_folder;
+pub use sdrtrunk::{run_sdrtrunk, try_sdrtrunk};
 pub use talkgroups::{TalkgroupImport, TgRow};
 pub use trp::run_trp;
 pub use upload::{Upload, UploadForm, interpret_upload};

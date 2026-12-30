@@ -1,6 +1,7 @@
 //! HTTP, web socket, sign-in and updates. See docs/API.md for every route.
 
 mod accuracy;
+pub mod air;
 mod assets;
 mod auth;
 pub mod checkup;
@@ -16,8 +17,10 @@ mod purge;
 mod offline;
 mod old;
 pub mod push;
+pub mod plates;
 mod read;
 mod reception;
+pub mod recorders;
 mod remote;
 mod settings;
 mod setup;
@@ -49,6 +52,8 @@ pub fn router(app: App) -> Router {
     let api = Router::new()
         .merge(read::routes())
         .merge(live::routes())
+        .merge(air::routes())
+        .merge(recorders::routes())
         .merge(moving::routes())
         .merge(auth::routes())
         .merge(users::routes())
@@ -57,6 +62,7 @@ pub fn router(app: App) -> Router {
         .merge(explore::routes())
         .merge(problems::routes())
         .merge(offline::routes())
+        .merge(plates::routes())
         .merge(purge::routes())
         .merge(push::routes())
         .merge(share::routes())

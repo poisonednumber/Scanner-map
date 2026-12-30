@@ -1,5 +1,6 @@
 // The one player. Everything that makes sound goes through it, so two calls never talk over each other.
 import { live } from './live.svelte'
+import { radio, type Wish } from './radio.svelte'
 import { speaker, type Speaker } from './names.svelte'
 import { talking } from './call'
 import type { Call, Stream } from './types'
@@ -60,6 +61,11 @@ class Player {
   canVolume = $state(true)
   /** Paused between two calls: what comes in is kept until someone presses play. */
   resting = $state(false)
+  /** Hear people as they speak, or each call once it is finished. The second is also the backup for the first. */
+  how = $state<'live' | 'calls'>(saved('listen-how', 'live'))
+  /** The map goes to each call it plays, and only a finished one has a place. */
+  following = false
+  private unwatch: (() => void) | null = null
   private quiet = ''
   private idle = false
   /** Fetches the next stretch of a talkgroup's history when the queue runs dry. */
@@ -87,7 +93,12 @@ class Player {
       this.problem = "This call's audio couldn't be played."
       setTimeout(() => { if (this.problem && !this.stream) void this.next() }, 1200)
     }
-    const take = (c: Call) => { if (this.on && live.now - c.startedAt < 10 * 60_000) this.offer(c) }
+    radio.setVolume(this.volume)
+    radio.busy = () => this.resting || !!this.current || !!this.stream
+    radio.onCall = () => this.session()
+    radio.onReady = () => this.forgetLive()
+    radio.onQuiet = () => { if (this.on && !this.current && !this.resting && this.queue.length) void this.next(); else this.session() }
+    const take = (c: Call) => { if (this.on && !this.hearsLive(c.systemId) && live.now - c.startedAt < 10 * 60_000) this.offer(c) }
     live.on('call_added', (e) => take(e.data))
     live.on('call_updated', (e) => {
       if (this.current?.id === e.data.id) { this.current = e.data; this.session() }
@@ -120,9 +131,10 @@ class Player {
     const ms = navigator.mediaSession
     if (!ms) return
     ms.playbackState = this.playing || (this.idle && this.on && !this.resting) ? 'playing' : 'paused'
-    const c = this.current, first = c && speaker(c.sources[0], c.systemId)
+    const c = this.current, r = c ? null : this.on ? radio.call : null, first = c && speaker(c.sources[0], c.systemId)
     const [title, artist, album] = this.stream ? [this.stream.name, 'Live stream', '']
       : c ? [c.tgLabel, [first?.name, c.incidentType, c.placement?.label].filter(Boolean).join(' · ') || c.transcript.slice(0, 120) || c.tgName, c.systemName]
+        : r ? [r.label, r.speaker ?? '', r.systemName]
         : this.on ? [this.resting ? 'Paused' : 'Waiting for the next call', this.hold ? `Holding ${this.hold.label}` : '', live.site?.name ?? ''] : ['', '', '']
     const key = `${title}|${artist}|${album}`
     if (key !== this.shown && 'MediaMetadata' in window) {
@@ -189,10 +201,11 @@ class Player {
     this.el.pause()
     this.session()
   }
-  toggle() { if (this.resting) void this.resume(); else if (!this.current && !this.stream && !this.queue.length) this.setLive(!this.on); else if (this.playing) this.pause(); else void this.resume() }
+  toggle() { if (this.resting) void this.resume(); else if (this.on && !this.current && radio.call) this.pause(); else if (!this.current && !this.stream && !this.queue.length) this.setLive(!this.on); else if (this.playing) this.pause(); else void this.resume() }
   seek(ms: number) { this.el.currentTime = ms / 1000; this.position = ms }
   async next(): Promise<void> {
     if (this.stream) { this.stopStream(); return }
+    if (!this.current && radio.call && !this.queue.length) { radio.skip(); return }
     const cutoff = Date.now() - MAX_WAIT_MS
     // While listening live, skip what has gone stale so the sound stays current.
     const queue = this.on && this.queue.length > 8 ? this.queue.filter((c) => c.startedAt > cutoff || c.emergency) : this.queue
@@ -225,45 +238,77 @@ class Player {
   wants(c: Call) { return wants(c, this.hold, this.avoid, this.services, this.only) }
   offer(c: Call) {
     if (this.stream || !this.wants(c) || this.current?.id === c.id || this.queue.some((q) => q.id === c.id) || this.history.some((q) => q.id === c.id)) return
-    if (!this.current && !this.resting) { this.load(c); return }
+    if (!this.current && !this.resting && !radio.call) { this.load(c); return }
     this.queue = c.emergency ? [c, ...this.queue] : [...this.queue, c]
   }
+  /** This system is heard as it speaks, so its finished calls would only repeat it. */
+  hearsLive(systemId: number) { return (radio.state === 'opening' || radio.state === 'ready') && live.onAir.live.includes(systemId) }
+  private get wish(): Wish {
+    const plain = (l: Channel[]) => l.map(({ systemId, tgid }) => ({ systemId, tgid }))
+    return { hold: this.hold && { systemId: this.hold.systemId, tgid: this.hold.tgid }, avoid: plain(this.avoid), only: plain(this.only), services: [...this.services] }
+  }
+  private tune() { radio.tune(this.wish) }
+  /** Opens or closes the live line, whichever fits. It is open even while no recorder can be heard, so one that comes back is. */
+  private lineUp() {
+    if (this.on && this.how === 'live' && !this.following) {
+      this.unwatch ??= live.watchAir()
+      radio.start(this.wish)
+    } else {
+      radio.stop()
+      this.unwatch?.()
+      this.unwatch = null
+    }
+  }
+  /** What waits is heard live from here on. */
+  private forgetLive() { this.queue = this.queue.filter((c) => !this.hearsLive(c.systemId)) }
+  setHow(how: 'live' | 'calls') {
+    this.how = how
+    save('listen-how', how)
+    this.lineUp()
+    this.forgetLive()
+    if (this.on && this.current && this.hearsLive(this.current.systemId)) void this.next()
+  }
+  setFollowing(on: boolean) { if (this.following === on) return; this.following = on; this.lineUp() }
   setLive(on: boolean) {
     this.on = on
     this.resting = false
     if (on && this.stream) this.stopStream()
+    this.lineUp()
     if (on && !this.current) {
       // Start with the newest call, inside the press that allowed sound.
-      const c = live.recent.find((r) => this.wants(r) && live.now - r.startedAt < MAX_WAIT_MS)
+      const c = live.recent.find((r) => this.wants(r) && !this.hearsLive(r.systemId) && live.now - r.startedAt < MAX_WAIT_MS)
       if (c) this.load(c); else this.wait()
     }
     if (!on) { this.queue = []; this.older = null; this.idle = false; this.pause() }
   }
   setHold(h: Hold | null) {
     this.hold = h
+    this.tune()
     if (h) this.queue = this.queue.filter((c) => wants(c, h, [], []))
   }
   setAvoid(a: Avoid, on: boolean) {
     const rest = this.avoid.filter((x) => !(x.systemId === a.systemId && x.tgid === a.tgid))
     this.avoid = on ? [...rest, a] : rest
     save('avoid', this.avoid)
+    this.tune()
     if (on) {
       this.queue = this.queue.filter((c) => !(c.systemId === a.systemId && c.tgid === a.tgid))
       if (this.current?.systemId === a.systemId && this.current.tgid === a.tgid) void this.next()
     }
   }
-  setServices(list: string[]) { this.services = list; save('listen-services', list); this.queue = this.queue.filter((c) => this.wants(c)) }
+  setServices(list: string[]) { this.services = list; save('listen-services', list); this.tune(); this.queue = this.queue.filter((c) => this.wants(c)) }
   isFav(c: { systemId: number; tgid: number }) { return this.favs.some((f) => sameChannel(f, c)) }
   setFav(c: Channel, on: boolean) {
     const rest = this.favs.filter((f) => !sameChannel(f, c))
     this.favs = on ? [...rest, { systemId: c.systemId, tgid: c.tgid, label: c.label }] : rest
     save('favourites', this.favs)
+    if (this.onlyFavs) this.tune()
     if (!this.favs.length) this.setOnlyFavs(false)
   }
-  setOnlyFavs(on: boolean) { this.onlyFavs = on; save('only-favourites', on); this.queue = this.queue.filter((c) => this.wants(c)) }
+  setOnlyFavs(on: boolean) { this.onlyFavs = on; save('only-favourites', on); this.tune(); this.queue = this.queue.filter((c) => this.wants(c)) }
   setSkipPauses(on: boolean) { this.skipPauses = on; save('skip-pauses', on) }
   playStream(s: Stream) {
-    this.on = false; this.resting = false; this.queue = []; this.older = null; this.idle = false; this.problem = ''
+    this.on = false; this.lineUp(); this.resting = false; this.queue = []; this.older = null; this.idle = false; this.problem = ''
     if (this.current) this.history = [this.current, ...this.history].slice(0, 30)
     this.current = null
     this.stream = s
@@ -274,7 +319,7 @@ class Player {
     this.session()
   }
   stopStream() { this.el.pause(); this.el.removeAttribute('src'); this.el.load(); this.stream = null; this.playing = false; this.problem = ''; this.session() }
-  setVolume(v: number) { this.volume = v; this.el.volume = v; save('volume', v) }
+  setVolume(v: number) { this.volume = v; this.el.volume = v; radio.setVolume(v); save('volume', v) }
   setRate(v: number) { this.rate = v; this.el.playbackRate = v; save('rate', v) }
 }
 export const player = new Player()

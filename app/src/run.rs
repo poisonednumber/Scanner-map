@@ -57,7 +57,7 @@ async fn serve(o: &Options, logs: sm_server::LogStore) -> Result<bool> {
     let app = App(Arc::new(AppInner {
         cfg: cfg.clone(), db: db.clone(), bus, engines: engines.clone(), remote: remote.clone(), speech, ai, geo, cad, hub: Arc::new(pipeline.clone()), logs,
         updates: update::Updater::new()?, started_at: now_ms(), demo: o.demo, setup_code: setup_code(&o.data)?, restart: restart.clone(),
-        push: sm_server::push::Keys::open(&o.data)?, clips: (sm_server::clip::Key::open(&o.data)?, Default::default()), problems: Default::default(), checkup: Default::default(), moving: Default::default(), training: Default::default(), throttle: Default::default(), summary: Default::default(),
+        push: sm_server::push::Keys::open(&o.data)?, clips: (sm_server::clip::Key::open(&o.data)?, Default::default()), problems: Default::default(), air: Default::default(), on_air: Default::default(), recorders: Default::default(), checkup: Default::default(), moving: Default::default(), training: Default::default(), throttle: Default::default(), summary: Default::default(),
     }));
 
     let stop = CancellationToken::new();
@@ -78,6 +78,8 @@ async fn serve(o: &Options, logs: sm_server::LogStore) -> Result<bool> {
     let discord = pipeline.discord.clone();
     sm_server::push::start(app.clone())?;
     sm_server::problems::start(app.clone());
+    sm_server::air::start(app.clone());
+    sm_server::recorders::start(app.clone());
     if o.demo {
         tokio::spawn(demo::play(app.clone(), pipeline));
     }

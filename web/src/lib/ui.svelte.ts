@@ -1,4 +1,5 @@
 import { message } from './api'
+import { fit } from './fit'
 import { automatic, isLight, known, themes } from './themes'
 
 export interface Toast { id: number; text: string; tone: 'good' | 'bad' | 'alert'; href?: string; undo?: () => void }
@@ -68,6 +69,7 @@ class Ui {
     const root = document.documentElement
     root.dataset.theme = this.theme
     root.dataset.size = this.look.size
+    fit(this.look.size === 's')
     root.dataset.density = this.look.density
     root.dataset.scheme = this.scheme
     document.querySelector('meta[name=theme-color]')?.setAttribute('content', themes.find((t) => t.id === this.theme)!.bar)

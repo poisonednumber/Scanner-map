@@ -745,6 +745,17 @@ async fn read_out_again_on_the_working_channel() {
 }
 
 #[tokio::test]
+async fn read_back_with_another_flat() {
+    let r = Radio::new(None);
+    let sick = r.say(0, DISPATCH, CONSOLE, "Medic 40, chest pain, 900 Thayer Avenue, apartment 204.").await.unwrap();
+    assert_eq!(r.say(130, TAC, 555, "Chest pain, 900 Thayer Avenue, apartment 211, medic 14 responding.").await, Some(sick));
+    // Two calls in the building: the crew's channel can mean either, so the flat decides.
+    let other = r.say(200, DISPATCH, CONSOLE, "Medic 41, chest pain, 900 Thayer Avenue, apartment 512.").await.unwrap();
+    assert_ne!(sick, other);
+    assert_eq!(r.say(240, TAC, 556, "Chest pain, 900 Thayer Avenue, apartment 512, responding.").await, Some(other));
+}
+
+#[tokio::test]
 async fn crews_repeating_a_dispatch_open_nothing_new() {
     let r = Radio::new(None);
     let crash = r.say(0, DISPATCH, CONSOLE, "Engine 19, Medic 31, respond to 12401 Georgia Avenue for the personal injury accident.").await.unwrap();

@@ -83,6 +83,7 @@
           {#if live.admin}<label class="row small"><input type="checkbox" checked={tg.transcribe} onchange={(e) => setTg({ transcribe: e.currentTarget.checked })} />Write down</label><label class="row small"><input type="checkbox" checked={tg.map} onchange={(e) => setTg({ map: e.currentTarget.checked })} />Put on the map</label><label class="row small"><input type="checkbox" checked={tg.cad} onchange={(e) => setTg({ cad: e.currentTarget.checked })} />Open incidents</label>{/if}</div>
       {:else}<h1>{#if radio}{#if heard}<Speaker who={heard.who} systemId={heard.systemId} edit />{:else}Radio {radio}{/if}{:else}Calls{/if}</h1>{/if}
       <div class="row"><label class="grow"><span class="sr">Search</span><input class="input" type="search" placeholder="Words said, or an address" bind:value={text} oninput={type} /></label><button class="btn" aria-expanded={show} onclick={() => (show = !show)}><Icon name="filter" size={18} />Filter{active ? ` (${active})` : ''}</button></div>
+      {#if live.session?.user && !tg && !radio}<p class="small"><a href="/plates">Look up a license plate</a></p>{/if}
       {#if show || active}
         <div class="filters">
           {#snippet pick(k: string, label: string, all: string, options: [string, string][])}<label>{label}<select class="input" value={router.search.get(k) ?? ''} onchange={(e) => router.set({ [k]: e.currentTarget.value })}><option value="">{all}</option>{#each options as [v, n] (v)}<option value={v}>{n}</option>{/each}</select></label>{/snippet}

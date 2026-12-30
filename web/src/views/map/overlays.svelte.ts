@@ -25,12 +25,13 @@ export const flags = {
 export type Flag = keyof typeof flags
 export type On = Record<Flag, boolean>
 const set = (...on: Flag[]): On => Object.fromEntries(Object.keys(flags).map((k) => [k, on.includes(k as Flag)])) as On
+const start = set('places', 'pulse', 'units', 'speech', 'rail', 'flows', 'ripples', 'timeline')
 export const presets = {
+  usual: { name: 'Standard', on: start },
   calm: { name: 'Calm', on: set('units', 'speech') },
   live: { name: 'Live ops', on: set('pulse', 'units', 'speech', 'rail', 'flows', 'trails', 'ripples', 'glow', 'banner', 'timeline') },
   wall: { name: 'Wall', on: set('places', 'pulse', 'units', 'speech', 'rail', 'flows', 'ripples', 'glow', 'ticker') },
 } as const
-const start = set('places', 'pulse', 'units', 'speech', 'rail', 'flows', 'ripples', 'timeline')
 
 class Overlays {
   private map = $state.raw<On>({ ...start, ...saved<Partial<On>>('overlays', {}) })

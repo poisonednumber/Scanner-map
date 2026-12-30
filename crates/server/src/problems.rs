@@ -26,6 +26,11 @@ const AGAIN_AFTER_MS: i64 = 3_600_000;
 
 /// Bad reception comes and goes with the weather: shown on the website, but no reason to buzz a phone.
 const SIGNAL: &str = "signal-";
+/// A newer recorder: also nothing to buzz a phone for.
+pub(crate) const UPDATE: &str = "update-";
+fn quiet(key: &str) -> bool {
+    key.starts_with(SIGNAL) || key.starts_with(UPDATE)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Problem {
@@ -190,6 +195,7 @@ pub(crate) async fn find(app: &App) -> Result<Vec<Problem>> {
     for s in app.hub.source_states().iter().filter(|s| s.state == "error") {
         out.push(Problem::new(format!("source-{}", s.name), "error", format!("{}: {}", s.name, s.detail), "Check that the recorder is running.", "/settings/sources"));
     }
+    out.extend(crate::recorders::problems(&app.recorders, &app.air.health()));
     out.extend(app.problems.lock().noted.values().cloned());
     if cfg.setup_complete && !cfg.has_site() {
         out.push(Problem::new("area", "warn", "No area is chosen, so addresses can't be placed.", "Choose your counties.", "/settings/area"));
@@ -233,7 +239,7 @@ async fn knock(app: &App) {
 
 /// Someone who pauses the AI or switches it off knows it isn't back.
 fn worth_telling(key: &str, ai: &sm_core::config::Ai) -> bool {
-    if key.starts_with(SIGNAL) {
+    if quiet(key) {
         return false;
     }
     key != "ai" || !(ai.paused || ai.provider == "none")
@@ -257,7 +263,7 @@ async fn look(app: &App) -> Result<()> {
     if !app.cfg.get().notify.problems {
         return Ok(());
     }
-    for p in tell.iter().filter(|p| !p.key.starts_with(SIGNAL)) {
+    for p in tell.iter().filter(|p| !quiet(&p.key)) {
         crate::push::to_admins(app, "Scanner Map needs attention", format!("{} {}", p.text, p.fix).trim(), p.link, &p.key).await?;
     }
     let cfg = app.cfg.get();

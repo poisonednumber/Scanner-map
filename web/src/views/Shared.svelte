@@ -11,6 +11,7 @@
   import { live } from '../lib/live.svelte'
   import { player } from '../lib/player.svelte'
   import type { Call, Shared } from '../lib/types'
+  import Said from '../components/Said.svelte'
   // What someone sees who was sent a link. Works without an account and shows nothing beyond the shared thing.
   let { arg }: { arg?: string } = $props()
   let data = $state.raw<Shared | null>(null), error = $state('')
@@ -37,7 +38,7 @@
         {const mine = $derived(player.current?.id === c.id)}
         <article class="stack">
           <div class="row"><button class="btn icon" disabled={!c.hasAudio} aria-label={mine && player.playing ? 'Pause' : 'Play'} onclick={() => player.play(c)}><Icon name={mine && player.playing ? 'pause' : 'play'} /></button><strong class="grow">{c.tgLabel}</strong><span class="dim small num">{dateTime(c.startedAt)}, {timer(c.durationMs)}</span></div>
-          {#each turns(c) as t, i (i)}<p class={{ now: mine && player.playing && player.position >= t.startMs && player.position < (turns(c)[i + 1]?.startMs ?? Infinity) }} style:--who="var(--s{t.slot})">{#if t.who}<span class="who"><Speaker who={t.who} /></span>{/if}{t.text}</p>{:else}<p class="dim">{words(c)}</p>{/each}
+          {#each turns(c) as t, i (i)}<p class={{ now: mine && player.playing && player.position >= t.startMs && player.position < (turns(c)[i + 1]?.startMs ?? Infinity) }} style:--who="var(--s{t.slot})">{#if t.who}<span class="who"><Speaker who={t.who} /></span>{/if}<Said text={t.text} /></p>{:else}<p class="dim">{words(c)}</p>{/each}
         </article>
       {/each}
       <p class="dim small">Written down by a computer from radio traffic, so words and places can be wrong. This link works until {dateTime(data.expiresAt)}.</p>

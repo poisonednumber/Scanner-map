@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, message, query } from '../lib/api'
-  import { clock } from '../lib/format'
+  import { clock, dateTime, plural } from '../lib/format'
   import { live } from '../lib/live.svelte'
+  import { written } from '../lib/plates'
   import { router } from '../lib/router.svelte'
   import type { SearchResult } from '../lib/types'
   import { ui } from '../lib/ui.svelte'
@@ -15,16 +16,17 @@
   let error = $state('')
   let at = $state(0)
   const pages: Item[] = ([
-    ['map', 'Live map', '/'], ['board', 'Incident board', '/board'], ['units', 'Units', '/units'], ['calls', 'Calls', '/calls'], ['listen', 'Listen', '/listen'], ['insights', 'Insights', '/insights'],
+    ['map', 'Live map', '/'], ['board', 'Incident board', '/board'], ['units', 'Units', '/units'], ['calls', 'Calls', '/calls'], ['calls', 'License plates', '/plates'], ['listen', 'Listen', '/listen'], ['insights', 'Insights', '/insights'],
     ['settings', 'Settings', '/settings'], ['bell', 'Alert settings', '/settings/alerts'], ['settings', 'Health', '/settings/health'], ['download', 'Updates', '/settings/updates'],
   ] as const).map(([icon, title, to]) => ({ group: 'Go to', icon, title, detail: '', to }))
   const items = $derived.by(() => {
     const t = text.trim().toLowerCase()
-    const list = pages.filter((p) => (live.admin || !p.to.startsWith('/settings')) && p.title.toLowerCase().includes(t))
+    const list = pages.filter((p) => (live.admin || !p.to.startsWith('/settings')) && (live.session?.user || p.to !== '/plates') && p.title.toLowerCase().includes(t))
     if (!found || !t) return list
     return [
       ...found.incidents.map((i): Item => ({ group: 'Incidents', icon: 'board', title: `${i.incidentType}${i.address ? `, ${i.address}` : ''}`, detail: `${incidentStatuses[i.status]}, ${clock(i.openedAt)}`, to: `/board/${i.id}` })),
       ...found.units.map((u): Item => ({ group: 'Units', icon: 'units', title: u.name, detail: unitStatuses[u.status], to: `/units/${u.id}` })),
+      ...(found.plates ?? []).map((p): Item => ({ group: 'License plates', icon: 'calls', title: written(p.plate), detail: `Heard ${plural(p.times, 'time')}, last ${dateTime(p.lastAt)}`, to: `/plates/${p.plate}` })),
       ...found.talkgroups.map((g): Item => ({ group: 'Talkgroups', icon: 'listen', title: g.label, detail: g.name, to: `/calls?tg=${g.systemId}:${g.tgid}` })),
       ...found.places.map((p): Item => ({ group: 'Places', icon: 'pin', title: p.label, detail: 'Show on the map', to: `/?at=${p.lat.toFixed(5)},${p.lon.toFixed(5)}` })),
       ...found.calls.map((c): Item => ({ group: 'Calls', icon: 'calls', title: c.transcript, detail: `${c.tgLabel}, ${clock(c.startedAt)}`, to: `/?call=${c.id}` })),

@@ -38,14 +38,14 @@ const TABLE: &[Row] = &[
     (r"carbon monoxide|\bc\.?o\.? (?:alarm|detector|leak)\b", "Carbon monoxide alarm", "hazmat", P2, Fire),
     (r"hazmat|hazardous material|chemical spill|fuel spill", "Hazmat", "hazmat", P2, Fire),
     (r"(?:automatic |commercial |residential )?fire alarm|smoke (?:alarm|detector)|alarm bells|water ?flow alarm|alarm sounding|pull station", "Fire alarm", "alarm", P3, Fire),
-    (r"(?:wires?|liars) (?:down|arcing|burning|hanging)|\b(?:low|down)[- ]?hanging (?:wire|cable|power ?line)s?\b|electrical (?:hazard|odor|problem)|power ?lines? down|transformer|arcing", "Wires down", "utility", P3, Fire),
+    (r"(?:wires?|liars) (?:down|arcing|burning|hanging)|\bwired? ?down\b|\b(?:downed|live) wires?\b|\b(?:low|down)[- ]?hanging (?:wire|cable|power ?line)s?\b|electrical (?:hazard|odor|problem)|power ?lines? down|transformer|arcing", "Wires down", "utility", P3, Fire),
     (r"odor of smoke|smell of smoke|smoke (?:condition|investigation|in the area)|haze of smoke", "Smoke investigation", "fire", P2, Fire),
     (r"rollover|overturned (?:vehicle|car)|(?:collision|crash|accident|mvc|mva|pdc|pic)s? with (?:injur(?:y|ies)|entrapment)|person(?:al)? injury (?:collision|accident|crash)|injury (?:collision|crash|accident)|(?:pedestrian|(?:bi|motor)?cyclist) (?:was |has been )?(?:struck|hit)|struck by (?:a )?(?:vehicle|car)|(?:motorcycle|bicycle|auto) (?:accident|crash|collision|versus)|(?:auto|vehicle|car) (?:vs|versus) ped(?:estrian)?", "Crash with injuries", "crash", P2, Fire),
     (r"hit and run|hit-and-run", "Hit and run", "crash", P3, Police),
-    (r"(?:vehicle|traffic|motor vehicle|car|auto|property damage) (?:collision|crash|accident)|collision|fender bender|\bmv[ac]\b|\bcrash\b|\baccident\b|10-?50\b|(?:trailer|car|truck|vehicle|suv|van|bus) (?:versus|vs) (?:car|truck|vehicle|suv|van|bus|pole|tree)", "Crash", "crash", P3, Police),
+    (r"(?:vehicle|traffic|motor vehicle|car|auto|property damage) (?:collision|crash|accident)|collision|fender bender|\bmv[ac]\b|\bcrash\b|\baccident\b|10-?50\b|(?:vehicle|car|truck|suv|van|bus) (?:\w+ )?into (?:an? |the )?(?:wall|building|house|tree|pole|store|fence|(?:another |other |parked )?(?:car|vehicle))\b|(?:trailer|car|truck|vehicle|suv|van|bus) (?:versus|vs) (?:car|truck|vehicle|suv|van|bus|pole|tree)", "Crash", "crash", P3, Police),
     // "Reported unconscious person" is often written down as "report on conscious person". Nobody is sent to one of those.
     (r"overdose|\bnarcan\b|unresponsive|unconscious|\bconscious person|passed out|not responsive", "Unconscious person", "medical", P1, Ems),
-    (r"(?:decreased?|altered) (?:l[oe]c\b|lc\b|lcls\b|velocity\b|illicit\b|llc\b|(?:level of )?consciousness|mental status)", "Decreased consciousness", "medical", P2, Ems),
+    (r"(?:decreased?|altered) (?:l[oe]c\b|lc\b|lcls\b|velocity\b|illicit\b|llc\b|(?:level of )?consciousness|mental status)|\bdecreased? (?:to )?l\.? ?[cdflrst][a-z.]{0,4}\d?\b", "Decreased consciousness", "medical", P2, Ems),
     (r"troubled? breathing|difficulty breathing|shortness of breath|breathing (?:problem|difficult)|respiratory distress|asthma|\bsob\b", "Trouble breathing", "medical", P2, Ems),
     (r"chest pains?|\bchest ?(?:ain|pane|stain|tain)\b|\bchest ?(?:bane|ane|stain|aim)\b|(?:charlie|delta) test (?:lane|pain)\b|heart attack|cardiac (?:problem|event)|\bstemi\b|heart (?:problem|palpitations)", "Chest pain", "medical", P2, Ems),
     (r"\bstroke\b|\bcva\b|\bcharlie cba\b|slurred speech|facial droop", "Stroke", "medical", P2, Ems),
@@ -71,7 +71,7 @@ const TABLE: &[Row] = &[
     (r"missing (?:person|child|juvenile|adult|male|female)|runaway|amber alert|silver alert|walked away from", "Missing person", "missing", P2, Police),
     (r"(?:welfare|wellness|well-?being) check|check (?:on )?(?:the )?welfare|check the welfare", "Welfare check", "welfare", P3, Police),
     (r"mental (?:health|subject|patient)|emotionally disturbed|\bedp\b|psychiatric|behavioral emergency|\bpsych\b", "Mental health call", "welfare", P3, Police),
-    (r"suspicious (?:person|vehicle|subject|male|female|activity|package|situation|car|man)|prowler", "Suspicious person or vehicle", "suspicious", P3, Police),
+    (r"suspicious (?:person|people|auto|vehicle|subject|male|female|activity|package|situation|car|man)|prowler", "Suspicious person or vehicle", "suspicious", P3, Police),
     (r"trespass", "Trespassing", "disturbance", P4, Police),
     (r"vandalism|destruction of property|malicious", "Vandalism", "disturbance", P4, Police),
     (r"noise (?:complaint|disturbance)|loud (?:music|party)|disorderly|disturbance|unwanted (?:guest|person|subject)|refusing to leave|panhandl", "Disturbance", "disturbance", P3, Police),
@@ -81,6 +81,7 @@ const TABLE: &[Row] = &[
     (r"(?:dog|animal) bite|bitten by|loose (?:dog|animal)|dogs? (?:is |are )?(?:running )?loose|animal (?:complaint|control|cruelty)|injured deer|aggressive dog", "Animal call", "animal", P4, Police),
     (r"water main|flooding|burst pipe|broken pipe|water leak", "Water leak or flooding", "utility", P3, PublicWorks),
     (r"\bsigper\b|\binter(?:person|versus)\b|(?:sick|(?:alpha|bravo|charlie|omega|delta) (?:thick|six|6)) (?:person|subject|male|female)|\bvomiting\b|\bfever\b|general (?:illness|weakness)|abdominal pain|back pain|\bdizz|\bnausea|\bfainting|syncop|altered mental|high blood pressure|\bpain\b|injured (?:person|subject|male|female)|\binjury\b|medical (?:emergency|call|alarm|assist)|ill person|\bambulance (?:needed|requested)", "Sick or injured person", "medical", P3, Ems),
+    (r"\bunknown emergency\b", "Unknown emergency", "medical", P2, Ems),
     (r"explosion|bomb threat|suspicious device", "Explosion or bomb threat", "hazmat", P1, Fire),
     (r"\bfire(?: is| was)? (?:already |now )?out\b", "Fire, already out", "fire", P3, Fire),
     (r"elev\w+ malfunction|elevator (?:problem|alarm)|stuck elevator", "Elevator problem", "other", P4, Fire),
@@ -94,19 +95,28 @@ const HEARD: &[(&str, &str)] = &[
     (r"\becho,? (?:target|carti\w*|cardi\w*|30 at a) (?:ar)?rest\b", "cardiac arrest"),
     (r"\b(?:charlie|delta)(?:'?s)? (?:features?|fissures?|caesars?)\b", "seizure"),
     (r"\bcharlie'?s? (?:cba|bba)\b", "stroke"),
-    (r"\b(?:truck|structure) (?:hire|higher)\b", "structure fire"),
+    (r"\b(?:truck|structure) (?:hire|higher)\b|\bstructure (?:air|dire)\b", "structure fire"),
+    (r"\bgas (?:lake|link|lead|lick|leaf|leap)\b", "gas leak"),
+    // "Fire alarm, routine response". With "Rd" it needs the "response" too: there is a Fireline Road somewhere.
+    (r"\bfire ?line,? (?:routine|rd\.?,? (?:team )?response)\b", "fire alarm"),
+    (r"\bunder an? emergency\b", "unknown emergency"),
     (r"\binter(?:pret\w*|person),? (?:fall|(?:of|for|from) (?:all|a? ?fall))\b", "a fall"),
-    (r"\b(?:t[ro]+b\w*|triple|trouble) (?:breath|breed|brew|read|lead)ing\b", "trouble breathing"),
+    (r"\b(?:t[ro]+b\w*|triple|troubled?) (?:breath|breed|brew|read|lead)ing?\b", "trouble breathing"),
     (r"\bjust pain\b|\bjess pa(?:in|yne)\b|\bchest(?:bane|ain|aine|ane)\b|\bchesapeane\b|\bchastain\b|\bchestdane\b|\btess pain\b|\btashane\b|\bleach,? spain\b|\b(?:charlie|delta),? (?:chesapeake|chestnut|testing|hot problems?)\b", "chest pain"),
     (r"\bover ?do(?:me|m|nes?|ugh)\b", "overdose"),
     (r"\bhe?mr[ie]dge\b|\bhemron\b|\bemeridge\b|\bhemoridge\b", "bleeding"),
-    (r"\bdecreased? (?:osc|lca|lco)\b", "decreased loc"),
+    (r"\bdecreased? (?:osc|oc|als ?1)\b", "decreased loc"),
     (r"\bpersonal in \w+", "personal injury accident"),
     (r"\bsmall (?:alpine|outsize) fire\b", "outside fire"),
     (r"\bservice call,? (?:for )?(?:a )?(?:seal|sea|ceo) alarm\b|\b(?:seal|ceo) alarm\b", "carbon monoxide"),
     (r"\b(?:service call,? (?:lift|list|mist)|(?:list|mist) assist)\b", "lift assist"),
     (r"\b(?:strip|second|sit|thick|5th|fifth) person\b|\bsickperson\b|\bs(?:uper|eg) ?person\b|\b(?:6|six)[ -]?person\b|\bsixersen\b|\bsaid person\b|\bsick (?:preston|crest)\b|\b(?:alpha|bravo|charlie|delta|omega) (?:6|six|thick|sick)\b|\b(?:one|1) down\b|\binterperton\b|\binjured versus\b|\badominal\b|\b(?:alpha|bravo|charlie|delta|omega) (?:(?:5|6|five|six) (?:person|cursor)|un\w+ person)\b", "sick person"),
     (r"\b(?:service|fisk) hall (?:\d|one|two)\b", "service call"),
+    // Whatever word was written down: only one kind is read out this way with the level of care right behind it.
+    (r"\b[\w']+,? (?:breath|breed|read)ing?,? (?:als|bls)\b|\b[\w']+,? (?:breath|breed|read)ing?,? als ?\d|^(?:[\w']+ ){0,2}breathing$", "trouble breathing"),
+    (r"\b\w+ evaluation,? routine\b", "a fall"),
+    (r"\bwires? (?:now|time)\b", "wires down"),
+    (r"\b[\w-]*person,? [bdp]ls\b", "sick person"),
 ];
 static HEARD_AS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| HEARD.iter().map(|(p, means)| (Regex::new(&format!("(?i)(?:{p})")).expect("heard pattern"), *means)).collect());
 
@@ -182,7 +192,7 @@ mod tests {
             ("there's no fire, chest pain", "Chest pain"), ("negative weapons seen", ""), ("personal injury collision with entrapment", "Rescue, person trapped"), ("collision, no injuries", "Crash"),
             ("male with a gun", "Person with a weapon"), ("check the welfare", "Welfare check"), ("smoke in the building", "Structure fire"), ("vehicle on fire", "Vehicle fire"), ("subject fell down the stairs", "Fall"),
             ("the residential burglar alarm", "Burglar alarm"), ("test one two", ""), ("Alpha thick person", "Sick or injured person"), ("fall evaluation, routine response", "Fall"), ("Bravo Falls, Box Area 45", "Fall"), ("smoke from the building", "Structure fire"), ("Niagara Falls Road", ""), ("inside gas league", "Gas leak"), ("Inside Gasswick, Box", "Gas leak"), ("stuck elevator occupied", "Elevator rescue"), ("Hartford Ave, Elevator Occupied, Box", "Elevator rescue"), ("Elevary Malfunction Routine", "Elevator problem"), ("elevator malfunction", "Elevator problem"), ("7th floor, fire out", "Fire, already out"), ("smoke from the building", "Structure fire"),
-            ("electrical hazard inside", "Wires down"), ("six person tent", ""), ("Personal Injury Accident Highway, BLS", "Crash with injuries"), ("Person Injury Accident Highway", "Crash with injuries"), ("Charlie CBA", "Stroke"), ("house fire, alarms sounding", "Structure fire"), ("fall valuation, routine", "Fall"),
+            ("electrical hazard inside", "Wires down"), ("the wired down on Main", "Wires down"), ("suspicious people", "Suspicious person or vehicle"), ("vehicle backed into a wall", "Crash"), ("he got into the car", ""), ("put the car into the garage", ""), ("six person tent", ""), ("Personal Injury Accident Highway, BLS", "Crash with injuries"), ("Person Injury Accident Highway", "Crash with injuries"), ("Charlie CBA", "Stroke"), ("Decrease LSE, ALS1", "Decreased consciousness"), ("decreased LCALS1", "Decreased consciousness"), ("Decrease L.C., ALS1", "Decreased consciousness"), ("Decrease to LCLS1", "Decreased consciousness"), ("decreased left shoulder movement", ""), ("Unknown Emergency, Ambulance 5", "Unknown emergency"), ("house fire, alarms sounding", "Structure fire"), ("fall valuation, routine", "Fall"),
         ] {
             assert_eq!(first(said), want, "{said}");
         }
@@ -194,8 +204,9 @@ mod tests {
             ("Tillery Drive, trobal breathing", "Trouble breathing"), ("Tobel breathing", "Trouble breathing"), ("Home Fire, Alarm, Routine Response", "Fire alarm"), ("House Fire, Alarm, Routine Response", "Fire alarm"), ("Trouble, Breathing, ALS1", "Trouble breathing"), ("Battery, Lane, BLS", ""), ("pediatric triple breathing", "Trouble breathing"), ("Delta trouble reading", "Trouble breathing"),
             ("Jess Payne, ALS1", "Chest pain"), ("Delta Chesapeake", "Chest pain"), ("Chesapeake Street", ""), ("Chastain Drive, BLS", ""), ("Delta Chestnut Street", ""),
             ("Personal In Reactivant", "Crash with injuries"), ("one down, BLS", "Sick or injured person"), ("Delta, Unmuttered Person", ""), ("Delta Unmuttered Person", "Sick or injured person"), ("service call, seal alarm", "Carbon monoxide alarm"), ("service call, list assist", "Fall"), ("Charlie Overdome", "Unconscious person"),
-            ("Charlie Chestdane, Box Area 5", "Chest pain"), ("Stroble, ALS1", "Trouble breathing"), ("Echo Target Arrest", "Cardiac arrest"), ("Delta Fissure", "Seizure"), ("Charlie's BBA", "Stroke"), ("Truck Hire, High Rise", "Structure fire"),
-            ("Interpretive of all, BLS routine", "Fall"), ("Interperson for all BLS", "Fall"), ("6 person BLS routine", "Sick or injured person"), ("Alpha 6, Box Area 4107", "Sick or injured person"), ("Superperson BLS", "Sick or injured person"),
+            ("Charlie Chestdane, Box Area 5", "Chest pain"), ("Stroble, ALS1", "Trouble breathing"), ("Echo Target Arrest", "Cardiac arrest"), ("Delta Fissure", "Seizure"), ("Charlie's BBA", "Stroke"), ("Truck Hire, High Rise", "Structure fire"), ("Total breathing, ALS1", "Trouble breathing"), ("Control of breathing", "Trouble breathing"), ("Troubled Breedin", "Trouble breathing"), ("reading the plate", ""), ("he is awake and breathing fine", ""), ("3-person BLS routine", "Sick or injured person"), ("Sleepperson, BLS", "Sick or injured person"), ("one person in the car", ""), ("Law evaluation, routine", "Fall"),
+            ("Interpretive of all, BLS routine", "Fall"), ("Interperson for all BLS", "Fall"), ("Hartford Drive, Gas Lake, Engine 5", "Gas leak"), ("Hartford Drive, Gas Link", "Gas leak"), ("Gas Lake Road, BLS", ""), ("Hartford Ave, Fireline Routine", "Fire alarm"), ("Fireline Rd. Response", "Fire alarm"), ("Fireline Rd, BLS", ""),
+            ("Structure Air Multi-Family", "Structure fire"), ("under an emergency", "Unknown emergency"), ("decreased ALS1", "Decreased consciousness"), ("6 person BLS routine", "Sick or injured person"), ("Alpha 6, Box Area 4107", "Sick or injured person"), ("Superperson BLS", "Sick or injured person"),
         ] {
             assert_eq!(heard(said).map_or("", |k| k.name), want, "{said}");
         }

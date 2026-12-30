@@ -8,6 +8,7 @@
   import Pri from './Pri.svelte'
   import ServiceMark from './ServiceMark.svelte'
   import Speaker from './Speaker.svelte'
+  import Said from './Said.svelte'
   let { call, href, selected = false, absolute = false }: { call: Call; href: string; selected?: boolean; absolute?: boolean } = $props()
   const mine = $derived(player.current?.id === call.id)
   const who = $derived(speakers(call))
@@ -30,7 +31,7 @@
     </span>
     {#if headline(call)}<span class="type">{#if call.priority}<Pri p={call.priority} />{/if}{headline(call)}</span>{/if}
     {#if who.length}<span class="who">{#each who.slice(0, 3) as w (w.name)}<span class={{ on: now?.name === w.name }}><Speaker who={w} /></span>{/each}{#if who.length > 3}<span>+{who.length - 3}</span>{/if}</span>{/if}
-    <span class="text">{words(call)}</span>
+    <span class="text"><Said text={words(call)} /></span>
     {#if call.placement}<span class="where"><Icon name="pin" size={14} /><span class="ellipsis">{call.placement.label}</span></span>{/if}
   </a>
 </article>

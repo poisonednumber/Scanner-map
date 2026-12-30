@@ -1,11 +1,11 @@
 <script lang="ts">
   import { live } from '../lib/live.svelte'
-  import { problems } from '../lib/problems.svelte'
+  import { isNews, problems } from '../lib/problems.svelte'
   import { ui } from '../lib/ui.svelte'
   import { wall } from '../lib/wall.svelte'
   import Icon from './Icon.svelte'
   // The wall screen has no bars at the top, so what is wrong runs along the bottom, readable from across the room.
-  const list = $derived(wall.prefs.trouble ? problems.shown : [])
+  const list = $derived(wall.prefs.trouble ? problems.shown.filter((p) => !isNews(p)) : [])
 </script>
 {#if live.link === 'offline'}
   <p class="strip bad" role="status"><span>{ui.restarting ? 'Scanner Map is restarting. This screen carries on by itself.' : 'Connection lost. What you see may be out of date. Reconnecting…'}</span></p>
