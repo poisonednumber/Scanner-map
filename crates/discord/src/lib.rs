@@ -77,13 +77,18 @@ pub struct Pace {
     pub lull: Duration,
     /// Two new names per channel within this time.
     pub names: Duration,
+    /// An alert waits this long for its call to be posted, to link to it.
+    pub posted: Duration,
 }
 impl Default for Pace {
     fn default() -> Self {
         let s = Duration::from_secs;
-        Self { incidents: Duration::from_millis(2500), alone: s(60), join: s(15), status: s(1), lull: s(4), names: s(605) }
+        Self { incidents: Duration::from_millis(2500), alone: s(60), join: s(15), status: s(1), lull: s(4), names: s(605), posted: s(8) }
     }
 }
+
+/// Rules look at a call at the same moment, so a few are enough.
+const ALERTS_KNOWN: usize = 200;
 
 #[derive(Clone)]
 pub struct Discord(Arc<Inner>);
@@ -106,6 +111,8 @@ struct Inner {
     searches: Mutex<VecDeque<(u64, query::Search)>>,
     people: Mutex<HashMap<(String, &'static str), VecDeque<Instant>>>,
     summary: Mutex<Option<digest::Digest>>,
+    /// The latest calls that were alerted about.
+    alerted: Mutex<VecDeque<i64>>,
     /// What's wrong right now, in words for the settings page.
     problems: Mutex<BTreeMap<String, String>>,
     /// Channels that would move to another category, until somebody says yes or no.
@@ -134,7 +141,7 @@ impl Discord {
         Ok(Self(Arc::new(Inner {
             cfg: p.cfg, db: p.db, bus: p.bus, ai: p.ai, cad: p.cad, rest: rest::Rest::new(api)?, pace, voice, host: OnceLock::new(), state,
             rooms: Default::default(), outbox: Default::default(), link: Default::default(), listen: Default::default(), incidents: Default::default(),
-            searches: Mutex::default(), people: Mutex::default(), summary: Mutex::default(), problems: Mutex::default(), waiting: Mutex::default(), organizing: Default::default(),
+            searches: Mutex::default(), people: Mutex::default(), summary: Mutex::default(), alerted: Mutex::default(), problems: Mutex::default(), waiting: Mutex::default(), organizing: Default::default(),
         })))
     }
 
@@ -218,13 +225,50 @@ impl Discord {
         if feeds::is_quiet(&f.quiet_hours, &now) { vec![] } else { self.pings(d, &f.ping_roles) }
     }
 
-    fn alert(&self, a: &AlertHit, urgent: bool) {
+    fn alert(&self, a: &AlertHit, call: Option<Call>) {
         let Some(d) = self.settings().filter(|d| d.alerts_channel) else { return };
         let can = self.can(&d);
+        if let Some(c) = call.as_ref().filter(|c| can.detailed && !c.transcript.is_empty()) {
+            // Several rules with words in the same call would all say the same.
+            if !c.keywords.is_empty() && !self.first_alert(c.id) {
+                return;
+            }
+            let (me, a, c) = (self.clone(), a.clone(), c.clone());
+            tokio::spawn(async move {
+                let jump = me.posted(&d, &c).await;
+                let card = talk::alert(&c, &a.title, a.at, jump.as_deref(), &can, &|calls| me.clip(&d, calls));
+                me.push(outbox::To::Alerts, outbox::Item { card: Some(card), ..Default::default() });
+            });
+            return;
+        }
+        let urgent = call.is_some_and(|c| c.emergency || c.priority == Some(Priority::P1));
         let link = a.incident_id.and_then(|i| can.link("incidents", i)).or_else(|| a.call_id.and_then(|c| can.link("calls", c)));
         let card = serde_json::json!({ "title": text::cut(&text::escape(&a.title), 250), "description": text::cut(&text::escape(&a.body), 1000), "url": link,
             "color": if urgent { 0xE5484D } else { 0xF2A33A }, "footer": { "text": text::plain(&a.rule_name, 100) } });
         self.push(outbox::To::Alerts, outbox::Item { card: Some(card), ..Default::default() });
+    }
+    fn first_alert(&self, call: i64) -> bool {
+        let mut told = locked(&self.0.alerted);
+        if told.contains(&call) {
+            return false;
+        }
+        told.push_back(call);
+        if told.len() > ALERTS_KNOWN {
+            told.pop_front();
+        }
+        true
+    }
+    /// Where a call is posted. An alert goes out first, so its call gets a moment to arrive.
+    async fn posted(&self, d: &config::Discord, c: &Call) -> Option<String> {
+        let will_be = d.talkgroup_channels && self.has_channel(d, c.system_id, c.tgid) || d.feeds.iter().any(|f| feeds::call_fits(f, c));
+        let until = Instant::now() + if will_be { self.0.pace.posted } else { Duration::ZERO };
+        loop {
+            let at = self.0.state.message(&d.guild_id, Some(c.id), None);
+            if at.is_some() || Instant::now() >= until {
+                return at;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 }
 
@@ -243,8 +287,8 @@ async fn hear(me: Discord, mut events: tokio::sync::broadcast::Receiver<Event>) 
             Ok(Event::IncidentLog(e)) => me.log(&e),
             Ok(Event::Alert(a)) => {
                 let id = a.call_id;
-                let urgent = me.0.db.read_async(move |c| Ok(match id { Some(id) => sm_core::db::call(c, id)?, None => None })).await.ok().flatten().is_some_and(|c| c.emergency || c.priority == Some(Priority::P1));
-                me.alert(&a, urgent);
+                let call = me.0.db.read_async(move |c| Ok(match id { Some(id) => sm_core::db::call(c, id)?, None => None })).await.ok().flatten();
+                me.alert(&a, call);
             }
             Ok(_) => {}
             Err(RecvError::Lagged(_)) => me.0.incidents.all(),

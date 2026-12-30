@@ -427,6 +427,26 @@ async fn discord_being_down_loses_nothing_and_slows_nothing() {
 }
 
 #[tokio::test]
+async fn a_detailed_alert_links_to_the_call_and_comes_once() {
+    let w = world(|d| { d.alerts_channel = true; d.talkgroup_channels = true; d.message_style = "detailed".into(); }).await;
+    let mut call = w.call_of(101, "Gas leak on Sample Street", 300, &[(77, 0, "")]);
+    call.keywords = vec!["gas leak".into()];
+    let (id, words) = (call.id, serde_json::to_string(&call.keywords).unwrap());
+    w.db.write(|tx| Ok(tx.execute("UPDATE calls SET keywords=?1 WHERE id=?2", rusqlite::params![words, id])?)).unwrap();
+    // As the program does it: the alerts first, one for each rule, and then the call.
+    for rule in ["Words", "More words"] {
+        w.bus.send(Event::Alert(sm_core::events::AlertHit { at: now_ms(), rule_name: rule.into(), title: "Gas leak".into(), call_id: Some(id), ..Default::default() }));
+    }
+    w.bot.call(&call);
+    let sent = w.mock.when("the alert", |r| r.method == "POST" && r.body["embeds"][0]["title"].as_str().is_some_and(|t| t.starts_with("🔑 gas leak · "))).await;
+    let text = sent.body["embeds"][0]["description"].as_str().unwrap().to_string();
+    assert!(text.contains("> **Gas leak** on Sample Street") && text.contains(&format!("[↗️ Jump to message](https://discord.com/channels/{GUILD}/")), "{text}");
+    tokio::time::sleep(MANY).await;
+    assert_eq!(w.mock.count(|r| r.method == "POST" && r.body["embeds"].to_string().contains("🔑 gas leak · ")), 1);
+    no_pings(&w);
+}
+
+#[tokio::test]
 async fn a_shut_channel_is_reported_and_left_alone() {
     let w = world(|d| d.feeds = vec![DiscordFeed { enabled: true, channel_id: "200001".into(), what: "calls".into(), ..Default::default() }]).await;
     w.mock.channel(json!({ "id": "200001", "type": 0, "name": "all" }));

@@ -435,7 +435,7 @@ pub struct World {
 }
 pub fn quick() -> Pace {
     let ms = Duration::from_millis;
-    Pace { incidents: ms(60), alone: ms(700), join: ms(3000), status: ms(40), lull: ms(400), names: Duration::from_secs(600) }
+    Pace { incidents: ms(60), alone: ms(700), join: ms(3000), status: ms(40), lull: ms(400), names: Duration::from_secs(600), posted: ms(3000) }
 }
 pub async fn world(edit: impl FnOnce(&mut config::Discord)) -> World {
     prepared(edit, |_| {}).await

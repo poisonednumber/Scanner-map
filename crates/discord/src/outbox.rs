@@ -16,6 +16,8 @@ use tokio::time::Instant;
 /// Room for the "not shown" line and the pings within Discord's 2000.
 const MAX_TEXT: usize = 1800;
 const MAX_CARDS: usize = 5;
+/// All cards of a message together; Discord takes 6000.
+const MAX_CARD_TEXT: usize = 5500;
 const MAX_WAITING: usize = 60;
 const TOO_OLD: Duration = Duration::from_secs(30 * 60);
 /// What arrives within this goes together.
@@ -127,13 +129,14 @@ impl Outbox {
         }
         let mut b = Batch::default();
         let mut said: Vec<Said> = vec![];
-        let (mut chars, mut cards) = (0, 0);
+        let (mut chars, mut cards, mut on_cards) = (0, 0, 0);
         while let Some(w) = line.items.front() {
             chars += w.item.text.chars().count() + 1;
             cards += usize::from(w.item.card.is_some());
+            on_cards += w.item.card.as_ref().map_or(0, card_text);
             let fits = match &w.item.said {
                 Some(s) => said.len() == b.items.len() && talk::goes_on(&said, s),
-                None => said.is_empty() && chars <= MAX_TEXT && cards <= MAX_CARDS,
+                None => said.is_empty() && chars <= MAX_TEXT && cards <= MAX_CARDS && on_cards <= MAX_CARD_TEXT,
             };
             if !b.items.is_empty() && !fits {
                 break;
@@ -173,6 +176,11 @@ impl Outbox {
     pub fn waiting(&self) -> usize {
         self.lines().values().map(|l| l.items.len()).sum()
     }
+}
+
+/// Letters of a card, as Discord counts them.
+fn card_text(c: &Value) -> usize {
+    [&c["title"], &c["description"], &c["footer"]["text"]].into_iter().filter_map(Value::as_str).map(|s| s.encode_utf16().count()).sum()
 }
 
 impl Batch {
@@ -372,6 +380,16 @@ mod tests {
         assert!(o.take(&to, now).is_none());
         o.add(&to, ping(), now + PING_EVERY);
         assert_eq!(o.take(&to, now + PING_EVERY).unwrap().roles.len(), 1);
+    }
+
+    #[test]
+    fn long_alerts_are_spread_over_messages() {
+        let (o, to, now) = (Outbox::default(), To::Alerts, Instant::now());
+        for _ in 0..4 {
+            o.add(&to, Item { card: Some(json!({ "title": "t", "description": "x".repeat(2000) })), ..Default::default() }, now);
+        }
+        let sizes: Vec<usize> = std::iter::from_fn(|| o.take(&to, now)).map(|b| b.items.len()).collect();
+        assert_eq!(sizes, [2, 2]);
     }
 
     #[test]
