@@ -293,6 +293,19 @@ impl<'a> Board<'a> {
         self.note(id, at, "reopened", text, call)
     }
 
+    /// Opens one again that was called over too soon, with the crews that were still on it and haven't gone elsewhere since.
+    pub fn resume(&mut self, id: i64, at: i64, text: &str, call: Option<i64>) -> Result<()> {
+        let old = self.incident(id)?;
+        self.reopen(id, at, text, call)?;
+        for u in old.units.iter().filter(|u| u.cleared_at.is_some() && u.cleared_at == old.closed_at && matches!(u.status, UnitStatus::Dispatched | UnitStatus::EnRoute | UnitStatus::OnScene)) {
+            if self.tx.execute("UPDATE units SET incident_id=?1,status=?2 WHERE id=?3 AND incident_id IS NULL AND status='available' AND status_at=?4", params![id, u.status.as_str(), u.unit_id, old.closed_at])? > 0 {
+                self.tx.execute("UPDATE incident_units SET cleared_at=NULL WHERE incident_id=?1 AND unit_id=?2", params![id, u.unit_id])?;
+                self.unit_changed(u.unit_id);
+            }
+        }
+        self.progress(id, at, call)
+    }
+
     // ------------------------------------------------------------ units
 
     /// The unit as this incident already lists it. Both counties name the crew one of them lends to the other.

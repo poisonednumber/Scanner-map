@@ -1064,3 +1064,55 @@ async fn an_ai_that_fails_changes_nothing() {
     for s in [950, 970] { r.cad.help(r.t0 + s * 1000).await.unwrap(); }
     assert_eq!((j.times("over"), r.incident(id).closed_at), (2, None), "asked again once it may answer");
 }
+
+#[tokio::test]
+async fn a_head_count_is_not_the_end_of_a_fire() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    let ai = |text: &str, says: IncidentStatus| Extraction { incident_status: Some(says), is_incident_related: true, ..sm_ai::rules::extract(&sm_ai::ExtractRequest { transcript: text.into(), service: sm_core::Service::Fire, role: sm_core::TalkgroupRole::Tactical, ..Default::default() }) };
+    r.say(240, TAC, 101, "Engine 74 on scene, smoke showing.").await;
+    // An AI may take these for the end. The words don't say so.
+    for (at, radio, said, says) in [(300, 101, "Engine 74 to command, we have one line on the fire.", IncidentStatus::UnderControl), (400, 101, "Engine 74 has par. Par complete, 1148.", IncidentStatus::Closed), (420, 112, "Truck 12 is back in service.", IncidentStatus::Closed), (440, 101, "Engine 74, primary is complete.", IncidentStatus::Closed)] {
+        assert_eq!(r.say_read(at, TAC, radio, said, ai(said, says)).await, Some(id), "{said}");
+        assert_eq!((r.incident(id).closed_at, r.incident(id).status), (None, IncidentStatus::OnScene), "{said}");
+    }
+    let said = "Engine 74, the fire is under control.";
+    r.say_read(500, TAC, 101, said, ai(said, IncidentStatus::UnderControl)).await;
+    assert_eq!(r.incident(id).status, IncidentStatus::UnderControl);
+    let said = "Command terminated, all units can clear.";
+    r.say_read(600, TAC, 101, said, ai(said, IncidentStatus::Closed)).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
+}
+
+#[tokio::test]
+async fn a_fire_called_over_too_soon_comes_back() {
+    let over = "Command terminated, all units can clear.";
+    // Somebody new arrives on its channel.
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(240, TAC, 101, "Engine 74 on scene, smoke showing.").await;
+    r.say(500, TAC, 112, "Truck 12 is back in service.").await;
+    r.say(600, TAC, 101, over).await;
+    assert!(r.incident(id).closed_at.is_some());
+    assert_eq!(r.say(680, TAC, 178, "Engine 78 is on scene, ready for assignment.").await, Some(id));
+    let i = r.incident(id);
+    assert_eq!((i.closed_at, i.status, r.unit("E74").incident_id, r.unit("E78").incident_id), (None, IncidentStatus::OnScene, Some(id), Some(id)));
+    assert_eq!(r.unit("T12").incident_id, None, "it had left before");
+    // Leaving doesn't bring it back, nor does an arrival long after.
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(240, TAC, 101, "Engine 74 on scene, smoke showing.").await;
+    r.say(600, TAC, 101, over).await;
+    r.say(660, TAC, 101, "Engine 74 is in service.").await;
+    assert!(r.incident(id).closed_at.is_some());
+    r.say(1300, TAC, 178, "Engine 78 is on scene.").await;
+    assert!(r.incident(id).closed_at.is_some());
+    // A crew that is on its next call by then stays there.
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(240, TAC, 101, "Engine 74 on scene.").await;
+    r.say(600, TAC, 101, over).await;
+    let next = r.say(660, DISPATCH, CONSOLE, "Engine 74, chest pain, 7101 Democracy Boulevard.").await.unwrap();
+    assert_eq!(r.say(800, DISPATCH, 101, "Engine 74 on scene.").await, Some(next));
+    assert!(r.incident(id).closed_at.is_some());
+}

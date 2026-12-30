@@ -1,5 +1,6 @@
 //! Which incident a call belongs to. Evidence is added up in points; only close calls go to the judge.
 
+use crate::board::is_working;
 use crate::facts::Facts;
 use crate::place::{Match, Spot};
 use anyhow::Result;
@@ -32,6 +33,8 @@ const SAME_NUMBER: i64 = 10 * MINUTE;
 const REOPEN: i64 = 45 * MINUTE;
 /// Its crew, still at work, brings it back within this time.
 const SPEAKS_UP: i64 = 30 * MINUTE;
+/// One called over on the radio comes back only this soon: whoever speaks later is on something else.
+const CALLED_OVER: i64 = 10 * MINUTE;
 /// And its units may still say "clear" this long after.
 const LATE_CLEAR: i64 = 120 * MINUTE;
 /// The same address with other units after this long without a word is as likely a new call.
@@ -319,6 +322,34 @@ pub fn speaks_up(c: &Connection, f: &Facts, ex: &Extraction) -> Result<Option<i6
         }
     }
     Ok(None)
+}
+
+/// An incident somebody called over on the radio, though it goes on: a crew that was still on it is at the scene, or, for a
+/// fire, others arrive or report from the burning building on the channel it had to itself.
+pub fn still_going(c: &Connection, f: &Facts, ex: &Extraction) -> Result<Option<i64>> {
+    if ex.is_new_dispatch || ex.incident_status.is_some() || f.leaving {
+        return Ok(None);
+    }
+    let closed = load(c, "WHERE i.closed_at<?1 AND i.closed_at>?2 AND i.close_reason='radio' AND i.merged_into IS NULL ORDER BY i.closed_at DESC", &[&f.at, &(f.at - CALLED_OVER)])?;
+    let there: Vec<i64> = f.units.iter().filter(|u| u.status == Some(UnitStatus::OnScene)).map(|u| u.unit).collect();
+    let fits = |o: &&Open| f.spot.compare(&o.memory.spot) != Match::Different;
+    for unit in &there {
+        let last: Option<i64> = c.query_row("SELECT incident_id FROM incident_units WHERE unit_id=?1 ORDER BY dispatched_at DESC,incident_id DESC LIMIT 1", [unit], |r| r.get(0)).optional()?;
+        // One that had said it was clear before is on something else by now.
+        if let Some(o) = closed.iter().filter(fits).find(|o| Some(o.incident.id) == last && o.incident.units.iter().any(|u| u.unit_id == *unit && u.cleared_at == o.incident.closed_at && is_working(u.status))) {
+            return Ok(Some(o.incident.id));
+        }
+    }
+    let busy = ex.milestones.iter().any(|m| ["Smoke showing", "Fire showing", "Water on the fire"].contains(&m.as_str()));
+    if there.is_empty() && !busy || matches!(f.role, TalkgroupRole::Dispatch | TalkgroupRole::Hospital) || everybodys(c, f)? {
+        return Ok(None);
+    }
+    let here = |m: &Memory| m.channels.iter().any(|x| (x.0, x.1) == (f.system, f.tgid) && f.at - x.2 < ITS_CHANNEL);
+    if open(c)?.iter().any(|o| here(&o.memory)) {
+        return Ok(None);
+    }
+    let mut own = closed.iter().filter(|o| here(&o.memory));
+    Ok(match (own.next(), own.next()) { (Some(o), None) if o.incident.category == "fire" && fits(&o) => Some(o.incident.id), _ => None })
 }
 
 /// A quietly closed incident this unit was on lately: its "clear" still belongs there.

@@ -255,6 +255,11 @@ fn apply(b: &mut Board, f: &Facts, ex: &Extraction, verdict: Verdict, fresh: boo
             b.join(id, f, ex)?;
             Some(id)
         }
+        Verdict::None if fresh && let Some(id) = matching::still_going(b.tx, f, ex)? => {
+            b.resume(id, f.at, "Still being worked", Some(f.call))?;
+            b.join(id, f, ex)?;
+            Some(id)
+        }
         // An old recording may add to what is open, but doesn't put yesterday's fire on the map.
         Verdict::New if fresh => Some(b.open(f, ex)?),
         _ => {
@@ -282,12 +287,23 @@ fn apply(b: &mut Board, f: &Facts, ex: &Extraction, verdict: Verdict, fresh: boo
     b.reported(id, f, ex)?;
     let locked = b.locked(id)?.iter().any(|l| l == "status");
     let i = b.incident(id)?;
-    match ex.incident_status {
+    match ex.incident_status.filter(|s| is_meant(*s, &i, f)) {
         Some(IncidentStatus::UnderControl) if !locked && i.status < IncidentStatus::UnderControl => b.set_status(id, IncidentStatus::UnderControl, f.at, Some(f.call))?,
         Some(IncidentStatus::Closed) if !locked && !i.pinned => b.close(id, "radio", "Closed over the radio", f.at, Some(f.call))?,
         _ => {}
     }
     Ok(Some(id))
+}
+
+/// Whether the words bear out how an incident is said to stand. An AI is quick to call a fire over, and one taken off
+/// the board while it burns is worse than one left on it a while: there, somebody has to have said so.
+fn is_meant(s: IncidentStatus, i: &Incident, f: &Facts) -> bool {
+    if f.outcome.is_some_and(|o| o >= s) {
+        return true;
+    }
+    // One engine back in service is not the end of what others are still at.
+    let last = || i.units.iter().filter(|u| u.cleared_at.is_none()).count() <= 1;
+    !f.head_count && (i.category != "fire" || s == IncidentStatus::Closed && f.leaving && last())
 }
 
 /// Used by the edits: whether a unit still counts as working.

@@ -5,7 +5,8 @@ use crate::place::Spot;
 use anyhow::Result;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use sm_core::{Call, Extraction, Placement, Service, TalkgroupRole, UnitStatus, config};
+use sm_ai::rules;
+use sm_core::{Call, Extraction, IncidentStatus, Placement, Service, TalkgroupRole, UnitStatus, config};
 use std::sync::LazyLock;
 
 const HOUR: i64 = 3_600_000;
@@ -69,6 +70,10 @@ pub struct Facts {
     pub speaker: Option<i64>,
     /// Whoever isn't named in this call is done.
     pub rest_done: bool,
+    /// How it stands by the very words that were said, whatever an AI made of them.
+    pub outcome: Option<IncidentStatus>,
+    pub head_count: bool,
+    pub leaving: bool,
     /// The speaker wants a call that is known already.
     pub asks_for: bool,
     /// The speaker told us where it is.
@@ -171,7 +176,7 @@ pub fn gather(tx: &Transaction, call: &Call, ex: &Extraction, cfg: &config::Conf
         !is_question && !ASKS.is_match(&before[from..])
     });
     Ok(Facts {
-        rest_done,
+        rest_done, outcome: rules::outcome(&call.transcript), head_count: rules::is_head_count(&call.transcript), leaving: rules::is_leaving(&call.transcript),
         call: call.id, system: call.system_id, tgid: call.tgid, at: call.started_at, role, service: ex.service.unwrap_or(call.service), units, radios, by_dispatcher,
         spot: Spot::new(said, pinned.as_ref()).suggest(call.placement.as_ref().filter(|_| pinned.is_none())), asks_for: ASKS_FOR.is_match(&call.transcript), own_place: speaker.is_some() && !moving && !ex.is_new_dispatch && OWN_PLACE.is_match(&call.transcript), pinned, placement: call.placement.clone(), speaker, gps, given: ex.channel.as_deref().map(|c| channel(tx, call, c)).transpose()?.flatten(),
     })

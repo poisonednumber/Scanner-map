@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+sm-ai.workspace = true
 sm-core.workspace = true
 anyhow.workspace = true
 serde.workspace = true
@@ -17,5 +18,4 @@ regex.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-sm-ai.workspace = true
 rand.workspace = true
