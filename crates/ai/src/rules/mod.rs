@@ -8,7 +8,7 @@ mod status;
 mod text;
 mod types;
 mod units;
-pub use status::{incident as outcome, is_head_count, is_leaving, is_staying};
+pub use status::{incident as outcome, is_head_count, is_leaving, is_staying, is_understood, only_says_clear};
 
 use crate::ExtractRequest;
 use regex::Regex;

@@ -172,6 +172,21 @@ static LATER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:not|isn'?
 /// "We'll be out investigating, you can cancel the squad": one is let go, whoever speaks isn't done.
 static STAYING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:we|i)(?:'?ll| will|'?re| are|'?m| am)? (?:going to )?(?:be )?(?:still )?(?:out )?(?:investigat(?:e|ing)|check(?:ing)? (?:it|this) out|remain(?:ing)?|stay(?:ing)?|standing by|on (?:the )?(?:scene|location))\b").expect("regex"));
 
+/// "That is clear" is how many dispatchers and officers say "understood".
+static UNDERSTOOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bthat(?:'?s| is)? clear(?:ed)?\b").expect("regex"));
+static CLEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bclear(?:ed)?\b").expect("regex"));
+/// What tells that a job is over, next to what crews say when they leave.
+static ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no (?:more |further )?(?:\w+ ){0,2}(?:needed|required|necessary)|no (?:more )?wreckers?|(?:you|they|units|everyone|everybody) can(?: all)? clear|(?:all|both|units)(?: \w+){0,3} clear|clear(?:ed)? (?:the|that|this) (?:scene|call)|back in|unfounded|gone on arrival|goa|false|nothing (?:found|there)|no ?(?:one|body) (?:there|found)|testing)\b").expect("regex"));
+
+/// "Charles 34, that's clear, eyes on the vehicle": an answer, which says nothing about who is done.
+pub fn is_understood(text: &str) -> bool {
+    UNDERSTOOD.is_match(text) && !CLEAR.is_match(&UNDERSTOOD.replace_all(text, "")) && only_says_clear(text)
+}
+/// Whether "clear" is all there is to say that it is over. It may be one unit's own, or mean "understood".
+pub fn only_says_clear(text: &str) -> bool {
+    CLEAR.is_match(text) && !is_leaving(text) && !ENDS.is_match(&UNDERSTOOD.replace_all(text, ""))
+}
+
 pub fn is_staying(text: &str) -> bool {
     // "Were" is often how "we're" is written down, but not after another "we".
     STAYING.find_iter(text).any(|m| !LATER.is_match(&text[..m.start()]) && !text[..m.start()].trim_end().to_lowercase().ends_with("we"))
@@ -254,6 +269,18 @@ mod tests {
         assert!(!is_head_count("Engine 74, partial collapse, Park Street side"));
         for (said, want) in [("Engine 74 is back in service.", true), ("False alarm, we're clear.", true), ("Until we are in service", false), ("We are not in service yet", false), ("Let me know if you are clear of the scene", false), ("Engine 74, pull a second line.", false)] {
             assert_eq!(is_leaving(said), want, "{said}");
+        }
+    }
+
+    #[test]
+    fn clear_may_mean_understood() {
+        for (said, understood, only) in [
+            ("Charles 34, that's clear, eyes on the vehicle.", true, true), ("That is clear, 7101 mental health.", true, true), ("And that's cleared, reference 12 at 219.", true, true),
+            ("That is clear. 56 is clear.", false, true), ("34, I'm clear, out at the house.", false, true),
+            ("That is clear, Engine 74 is back in service.", false, false), ("Clear, no wreckers needed.", false, false), ("That's clear, no more wreckers.", false, false), ("You can clear, false.", false, false),
+            ("Engine 74, you can clear the scene.", false, false), ("56 and 57 are both clear.", false, false), ("Both units are clear.", false, false), ("Engine 74 on scene.", false, false),
+        ] {
+            assert_eq!((is_understood(said), only_says_clear(said)), (understood, only), "{said}");
         }
     }
 

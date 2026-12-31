@@ -129,7 +129,11 @@ impl Cad {
         Ok(main)
     }
 
-    async fn one(&self, call: Call, ex: Extraction, cfg: Arc<config::Config>, when: When, link: bool) -> Result<Option<i64>> {
+    async fn one(&self, call: Call, mut ex: Extraction, cfg: Arc<config::Config>, when: When, link: bool) -> Result<Option<i64>> {
+        // An AI may take "that's clear" for a unit that is done.
+        if sm_ai::rules::is_understood(&call.transcript) {
+            ex.units.iter_mut().filter(|u| u.status == Some(UnitStatus::Available)).for_each(|u| u.status = None);
+        }
         let (c, x, conf) = (call.clone(), ex.clone(), cfg.clone());
         let look = self.0.db.write_async(move |tx| {
             let mut facts = facts::gather(tx, &c, &x, &conf)?;
@@ -229,7 +233,10 @@ fn rest_is_clear(i: &Incident, now: i64) -> Option<&str> {
     let with_patient = i.units.iter().any(|u| u.cleared_at.is_none() && u.service == Service::Ems);
     // Crews at a fire go inside and say nothing for a while.
     let at_work = i.category == "fire" && i.units.iter().filter(|u| u.cleared_at.is_none() && u.status == UnitStatus::OnScene).count() > 1;
-    (!with_patient && !at_work && now - i.updated_at > REST_CLEAR).then_some(said_so.name.as_str())
+    // "Show Squad 19 taking that for Engine 5": whoever joined since is there in its place.
+    let joined = |u: &sm_core::IncidentUnit| [u.dispatched_at, u.en_route_at, u.on_scene_at].into_iter().flatten().min();
+    let relieved = i.units.iter().any(|u| u.cleared_at.is_none() && joined(u).is_some_and(|at| Some(at) >= said_so.cleared_at));
+    (!with_patient && !at_work && !relieved && now - i.updated_at > REST_CLEAR).then_some(said_so.name.as_str())
 }
 
 /// Carries out what was decided.
@@ -305,6 +312,10 @@ fn is_meant(s: IncidentStatus, i: &Incident, f: &Facts) -> bool {
     }
     // "We'll be out investigating, you can cancel the squad" lets one go, not everybody.
     if s == IncidentStatus::Closed && (f.staying || !f.leaving && f.units.iter().any(|m| m.status == Some(UnitStatus::OnScene))) {
+        return false;
+    }
+    // "That is clear" often only means "understood", and "I'm clear" is one unit's. When all of them are, it closes by itself.
+    if s == IncidentStatus::Closed && f.only_clear {
         return false;
     }
     // One engine back in service is not the end of what others are still at.

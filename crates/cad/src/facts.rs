@@ -75,6 +75,8 @@ pub struct Facts {
     pub head_count: bool,
     pub leaving: bool,
     pub staying: bool,
+    /// "Clear" is the only word for it being over.
+    pub only_clear: bool,
     /// The speaker wants a call that is known already.
     pub asks_for: bool,
     /// The speaker told us where it is.
@@ -177,7 +179,7 @@ pub fn gather(tx: &Transaction, call: &Call, ex: &Extraction, cfg: &config::Conf
         !is_question && !ASKS.is_match(&before[from..])
     });
     Ok(Facts {
-        rest_done, outcome: rules::outcome(&call.transcript), head_count: rules::is_head_count(&call.transcript), leaving: rules::is_leaving(&call.transcript), staying: rules::is_staying(&call.transcript),
+        rest_done, outcome: rules::outcome(&call.transcript), head_count: rules::is_head_count(&call.transcript), leaving: rules::is_leaving(&call.transcript), staying: rules::is_staying(&call.transcript), only_clear: rules::only_says_clear(&call.transcript),
         call: call.id, system: call.system_id, tgid: call.tgid, at: call.started_at, role, service: ex.service.unwrap_or(call.service), units, radios, by_dispatcher,
         spot: Spot::new(said, pinned.as_ref()).suggest(call.placement.as_ref().filter(|_| pinned.is_none())), asks_for: ASKS_FOR.is_match(&call.transcript), own_place: speaker.is_some() && !moving && !ex.is_new_dispatch && OWN_PLACE.is_match(&call.transcript), pinned, placement: call.placement.clone(), speaker, gps, given: ex.channel.as_deref().map(|c| channel(tx, call, c)).transpose()?.flatten(),
     })
