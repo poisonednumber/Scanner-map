@@ -155,6 +155,7 @@ impl<'a> Board<'a> {
             let name: String = self.tx.query_row("SELECT name FROM systems WHERE id=?1", [f.system], |r| r.get(0))?;
             self.note(id, f.at, "note", format!("{name} sends units too"), Some(f.call))?;
         }
+        let old_news = matching::moved_on(&i, &m, f, ex);
         m.touch(f, ex, |unit| i.units.iter().any(|u| u.unit_id == unit));
         let locked = self.locked(id)?;
         let free = |field: &str| !locked.iter().any(|l| l == field);
@@ -166,7 +167,9 @@ impl<'a> Board<'a> {
             m.given = Some(*tg);
             self.note(id, f.at, "note", format!("Units told to use {name}"), Some(f.call))?;
         }
-        self.tx.execute("UPDATE incidents SET updated_at=MAX(updated_at,?1) WHERE id=?2", params![f.at, id])?;
+        if !old_news {
+            self.tx.execute("UPDATE incidents SET updated_at=MAX(updated_at,?1) WHERE id=?2", params![f.at, id])?;
+        }
         self.changed(id);
 
         if let Some(p) = ex.priority.filter(|p| f.by_dispatcher && *p < i.priority && free("priority")) {

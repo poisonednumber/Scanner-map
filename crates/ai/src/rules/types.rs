@@ -101,7 +101,7 @@ const TABLE: &[Row] = &[
 #[rustfmt::skip]
 const HEARD: &[(&str, &str)] = &[
     (r"\bstroble\b", "trouble breathing"),
-    (r"\becho,? (?:target|carti\w*|cardi\w*|30 at a) (?:ar)?rest\b", "cardiac arrest"),
+    (r"\becho,? (?:target|carti\w*|cardi\w*|30 at a) (?:ar)?rest\b|\bcar[dt]i\w*[ -]k?arr?est\b|\bcardiac,? rest\b", "cardiac arrest"),
     (r"\b(?:charlie|delta)(?:'?s)? (?:features?|fissures?|caesars?)\b", "seizure"),
     (r"\bcharlie'?s? (?:cba|bba)\b", "stroke"),
     (r"\b(?:truck|structure) (?:hire|higher)\b|\bstructure (?:air|dire)\b", "structure fire"),
@@ -269,7 +269,7 @@ mod tests {
             ("Tillery Drive, trobal breathing", "Trouble breathing"), ("Tobel breathing", "Trouble breathing"), ("Home Fire, Alarm, Routine Response", "Fire alarm"), ("House Fire, Alarm, Routine Response", "Fire alarm"), ("Trouble, Breathing, ALS1", "Trouble breathing"), ("Battery, Lane, BLS", ""), ("pediatric triple breathing", "Trouble breathing"), ("Delta trouble reading", "Trouble breathing"),
             ("Jess Payne, ALS1", "Chest pain"), ("Delta Chesapeake", "Chest pain"), ("Chesapeake Street", ""), ("Chastain Drive, BLS", ""), ("Delta Chestnut Street", ""),
             ("Personal In Reactivant", "Crash with injuries"), ("one down, BLS", "Sick or injured person"), ("Delta, Unmuttered Person", ""), ("Delta Unmuttered Person", "Sick or injured person"), ("service call, seal alarm", "Carbon monoxide alarm"), ("service call, list assist", "Fall"), ("Charlie Overdome", "Unconscious person"),
-            ("Charlie Chestdane, Box Area 5", "Chest pain"), ("Stroble, ALS1", "Trouble breathing"), ("Echo Target Arrest", "Cardiac arrest"), ("Delta Fissure", "Seizure"), ("Charlie's BBA", "Stroke"), ("Truck Hire, High Rise", "Structure fire"), ("Total breathing, ALS1", "Trouble breathing"), ("Control of breathing", "Trouble breathing"), ("Troubled Breedin", "Trouble breathing"), ("reading the plate", ""), ("he is awake and breathing fine", ""), ("3-person BLS routine", "Sick or injured person"), ("Sleepperson, BLS", "Sick or injured person"), ("one person in the car", ""), ("Law evaluation, routine", "Fall"),
+            ("Charlie Chestdane, Box Area 5", "Chest pain"), ("Stroble, ALS1", "Trouble breathing"), ("Echo Target Arrest", "Cardiac arrest"), ("Cardi-Karrest ALS2", "Cardiac arrest"), ("Cardiac Rest ALS 2", "Cardiac arrest"), ("Delta Fissure", "Seizure"), ("Charlie's BBA", "Stroke"), ("Truck Hire, High Rise", "Structure fire"), ("Total breathing, ALS1", "Trouble breathing"), ("Control of breathing", "Trouble breathing"), ("Troubled Breedin", "Trouble breathing"), ("reading the plate", ""), ("he is awake and breathing fine", ""), ("3-person BLS routine", "Sick or injured person"), ("Sleepperson, BLS", "Sick or injured person"), ("one person in the car", ""), ("Law evaluation, routine", "Fall"),
             ("Interpretive of all, BLS routine", "Fall"), ("Interperson for all BLS", "Fall"), ("Hartford Drive, Gas Lake, Engine 5", "Gas leak"), ("Hartford Drive, Gas Link", "Gas leak"), ("Gas Lake Road, BLS", ""), ("Hartford Ave, Fireline Routine", "Fire alarm"), ("Fireline Rd. Response", "Fire alarm"), ("Fireline Rd, BLS", ""),
             ("Structure Air Multi-Family", "Structure fire"), ("under an emergency", "Unknown emergency"), ("decreased ALS1", "Decreased consciousness"), ("6 person BLS routine", "Sick or injured person"), ("Alpha 6, Box Area 4107", "Sick or injured person"), ("Superperson BLS", "Sick or injured person"),
         ] {

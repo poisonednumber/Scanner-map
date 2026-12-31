@@ -183,7 +183,7 @@ fn one(src: &str, req: &ExtractRequest) -> Extraction {
     let is_tryout = TRYOUT.is_match(src) && kind.is_none_or(|k| [UNKNOWN.name, UNNAMED.name, LOCAL.name].contains(&k.name));
     let is_new = !is_tryout && !called_off(src) && (kind.is_some() && !talks_of_self && (point && (dispatcher || sends) || dispatcher && sends && (!spots.is_empty() || !found.is_empty()))
         || dispatcher && req.tones && point && !talks_of_self);
-    let mut units = status::assign(&t, &found, is_new);
+    let mut units = status::assign(&t, &found, is_new, matches!(req.service, Service::Fire | Service::Ems));
     // The hospital a patient goes to isn't where the incident is.
     let leaving = units.iter().any(|u| matches!(u.status, Some(UnitStatus::Transporting | UnitStatus::AtHospital)));
     if leaving && spots.iter().any(|s| !s.is_hospital) {
@@ -447,7 +447,7 @@ mod split_tests {
 
     #[test]
     fn thousands_written_in_pieces_are_one_house_number() {
-        for (said, want) in [("Medic Local, 13,00012, Hartford Drive, Cross Street Elm Lane, unconscious person.", "13012"), ("512-512 Hartford Drive, sick person, Ambulance 702.", "512"), ("Lakeside Village, 19000 310 Hartford Drive, sick person, Ambulance 702.", "19310")] {
+        for (said, want) in [("Medic Local, 13,00012, Hartford Drive, Cross Street Elm Lane, unconscious person.", "13012"), ("512-512 Hartford Drive, sick person, Ambulance 702.", "512"), ("Medic Local, 1301213012, Hartford Drive, sick person.", "13012"), ("Lakeside Village, 19000 310 Hartford Drive, sick person, Ambulance 702.", "19310")] {
             let l = extract(&ExtractRequest { transcript: said.into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() }).locations;
             assert_eq!((l[0].house_number.as_deref(), l[0].street.as_deref()), (Some(want), Some("Hartford Drive")), "{l:?}");
         }

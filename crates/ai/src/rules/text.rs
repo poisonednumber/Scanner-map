@@ -29,7 +29,7 @@ impl<'a> Text<'a> {
             let low = raw.to_lowercase().replace('’', "'");
             // "Ladder 3's on scene"
             let low = low.strip_suffix("'s").filter(|n| n.bytes().all(|b| b.is_ascii_digit())).unwrap_or(&low).replace('\'', "");
-            let low = words::without_commas(&low);
+            let low = words::tidy_number(&low);
             if !low.is_empty() {
                 toks.push(Tok { low, start: s, end: e, cap: raw.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()), stop: 0, hyphen: false });
             }

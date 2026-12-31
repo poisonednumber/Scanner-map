@@ -312,6 +312,14 @@ fn score(open: &[Open], o: &Open, f: &Facts, ex: &Extraction, leaving: bool, sha
     s
 }
 
+/// Officers go from one thing to the next without a word to the dispatcher. After a long silence, their names alone don't
+/// keep the old one open; its address, its kind, or their leaving it does.
+pub fn moved_on(i: &Incident, m: &Memory, f: &Facts, ex: &Extraction) -> bool {
+    let is_told = matches!(f.spot.compare(&m.spot), Match::Same | Match::Near) || ex.category.as_deref() == Some(i.category.as_str());
+    let leaves = f.units.iter().any(|u| u.status.is_some_and(|s| !matches!(s, UnitStatus::Dispatched | UnitStatus::EnRoute | UnitStatus::OnScene | UnitStatus::Unknown)));
+    i.service == Service::Police && f.service == Service::Police && !ex.is_new_dispatch && f.at - i.updated_at > RADIO_LOST && !is_told && !leaves
+}
+
 /// A quietly closed incident whose crew turns out to be there still. Not when the crew has been sent elsewhere since.
 pub fn speaks_up(c: &Connection, f: &Facts, ex: &Extraction) -> Result<Option<i64>> {
     if ex.is_new_dispatch {

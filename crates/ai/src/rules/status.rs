@@ -33,6 +33,36 @@ static ASKS_ANYWAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bhold (
 static NOT_CLEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:search|primary|secondary|airway|room|floor|basement|attic|roof|roadway|road|lanes?|line|building|house|structure|area|patient|channel)(?:'?s| is| are| has been)? (?:all )?clear(?:ed)?|that'?s clear|that is clear|all clear|you'?re clear|are you clear|clear (?:to|on|for|copy|the (?:channel|air|frequency)|channel|and)|loud and clear|crystal clear|clear(?:ing)? (?:the )?(?:road|lane|lanes|building|house|floor)|is (?:the )?\w+ available|(?:any|next|closest|other) (?:unit |units )?available|who'?s available|available (?:units?|for|to))").expect("regex"));
 static NOT_THERE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:not|isn'?t|aren'?t|before|until|when|once|if|any units?|advise (?:when|on)|nobody|let me know (?:when|if)|who(?:'s| is)|how (?:long|far)|patient|suspect|subject|police|pd|caller|family|he|she|they|parties|p?d)(?: [\w']+){0,2}\s*$").expect("regex"));
 
+/// "You can hold us ready", "Ambulance 742 ready, BLS": in many fire departments a crew that is done is "ready".
+static READY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?P<held>(?:hold|call|show|put|mark)(?:ing)? (?:us|me|you|them|this unit) (?:(?:back|all) )?ready)|(?P<own>(?:we'?re|we are|i'?m|i am) ready)|(?P<bare>(?:(?:is|are|will be|'s) )?ready))\b").expect("regex"));
+/// What such a crew adds: the kind of transport, or how it ended. "BLS" is often heard as "be less".
+static READY_WITH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[\s,]*(?:(?:with|for|to|from|on|a|an|the|patient|pt) )*(?:[abdpv]\.?l\.?s\b|be (?:less|lost)\b|refus(?:al|ed)|good intent|lift assist|property damage|false (?:alarm|call)|no transport|public (?:assist|service)|service\b)(?:[\w ]{0,12}\btransport(?:ed)?\b)?").expect("regex"));
+/// Nothing left to do. Without a word of this, "we're ready" may be about a hose.
+static NOTHING_LEFT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:refus(?:al|ed|es)|good intent|lift assist|property damage|false alarm|malfunction\w*|nothing (?:found|evident|showing)|no (?:readings|odou?rs?|hazards?|transport|injur\w+|patients?|service|fire department)|cancel+ed|secured|public (?:assist|service)|police (?:matter|call)|pd matter|burnt food|unfounded|gone on arrival|\w+ removed)\b").expect("regex"));
+/// At a fire, crews are ready for water, for the roof, for command.
+static AT_WORK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:water|hose|line|ladder|command|division|side (?:alpha|bravo|charlie|delta)|ventilat\w+|attack|supply|charged?|hydrant|standpipe|roof|rehab)\b").expect("regex"));
+/// "I'm ready, go ahead": for what somebody has to say.
+static LISTENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[\s.,]*(?:go ahead|when(?:ever)? you)|^[\s,]+(?:to|for|when)\b").expect("regex"));
+
+/// Where crews say they are ready for the next call.
+fn ready(t: &Text, found: &[Found]) -> Vec<(usize, usize)> {
+    let is_named = |at: usize| found.iter().any(|f| {
+        let end = t.toks[f.to - 1].end;
+        end <= at && t.src[end..at].chars().all(|c| matches!(c, ' ' | ','))
+    });
+    READY.captures_iter(t.src).filter_map(|c| {
+        let m = c.get(0)?;
+        let after = &t.src[m.end()..];
+        let with = READY_WITH.find(after).map(|w| w.end());
+        let told = with.is_some();
+        let done = c.name("held").is_some()
+            || !LISTENS.is_match(after) && NOTHING_LEFT.is_match(t.src) && (c.name("own").is_some() || is_named(m.start()))
+            || told && (c.name("own").is_some() || is_named(m.start()))
+            || c.name("bare").is_some() && is_named(m.start()) && !LISTENS.is_match(after) && after.trim_start().chars().next().is_none_or(|x| !x.is_alphanumeric());
+        (done && (told || !AT_WORK.is_match(t.src))).then_some((m.start(), m.end() + with.unwrap_or(0)))
+    }).collect()
+}
+
 /// "All other units can return": said of those who aren't named.
 static OTHERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:other|remaining) (?:units?|companies|crews?|apparatus)|every(?:one|body) else|the (?:rest|remainder) of (?:the |your )?(?:units|companies|crews|box|assignment))(?: \w+){0,3}\s*$").expect("regex"));
 
@@ -52,6 +82,8 @@ static NO_RIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no|non|
 struct Said {
     status: UnitStatus,
     at: usize,
+    /// Of the one unit in the call, however long ago it gave its name.
+    of_only: bool,
 }
 
 /// "108 Lincoln Avenue", "Engine 108", "Box 107": a number that only looks like the code 10-8 or 10-7.
@@ -62,10 +94,18 @@ fn only_a_number(t: &Text, found: &[Found], from: usize, to: usize) -> bool {
         && (STREET.is_match(&t.src[to..]) || NAMED.is_match(&t.src[..from]) || found.iter().any(|f| t.toks[f.from..f.to].iter().any(|k| k.start < to && from < k.end)))
 }
 
-fn statuses(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<Said> {
+fn statuses(t: &Text, found: &[Found], is_dispatch: bool, is_fire: bool) -> Vec<Said> {
     let blocked: Vec<(usize, usize)> = NOT_CLEAR.find_iter(t.src).map(|m| (m.start(), m.end())).collect();
     let mut out: Vec<Said> = vec![];
     let mut spans: Vec<(usize, usize)> = vec![];
+    // Police are ready to copy a number, not for the next call.
+    for (from, to) in if is_fire && !is_dispatch { ready(t, found) } else { vec![] } {
+        let is_asked = t.src[to..].find(['.', '?', '!', ';']).is_some_and(|i| t.src.as_bytes()[to + i] == b'?');
+        if !is_asked && !NOT_THERE.is_match(&t.src[..from]) {
+            spans.push((from, to));
+            out.push(Said { status: Available, at: from, of_only: true });
+        }
+    }
     for (re, status) in TABLE.iter().chain(TELLING.iter().filter(|_| !is_dispatch)) {
         for m in re.find_iter(t.src) {
             if spans.iter().any(|s| m.start() < s.1 && s.0 < m.end()) || *status == Available && (blocked.iter().any(|b| m.start() < b.1 && b.0 < m.end()) || of_others(&t.src[..m.start()])) || NOT_THERE.is_match(&t.src[..m.start()]) || only_a_number(t, found, m.start(), m.end()) {
@@ -84,7 +124,7 @@ fn statuses(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<Said> {
                 continue;
             }
             spans.push((m.start(), m.end()));
-            out.push(Said { status: *status, at: m.start() });
+            out.push(Said { status: *status, at: m.start(), of_only: false });
         }
     }
     out.sort_by_key(|s| s.at);
@@ -93,7 +133,7 @@ fn statuses(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<Said> {
 
 /// Units with what was said about each. When a status comes without any unit named, one mention with an
 /// empty name stands for "whoever is talking"; the board works out who from the radio.
-pub fn assign(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<UnitMention> {
+pub fn assign(t: &Text, found: &[Found], is_dispatch: bool, is_fire: bool) -> Vec<UnitMention> {
     let sentence = t.sentences();
     let sentence_at = |byte: usize| t.toks.iter().position(|k| k.end > byte).map_or(0, |i| sentence[i]);
     let mut units: Vec<(UnitMention, usize)> = vec![];
@@ -102,7 +142,7 @@ pub fn assign(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<UnitMention> 
             units.push((UnitMention { name: f.name.clone(), status: None }, f.from));
         }
     }
-    let said = statuses(t, found, is_dispatch);
+    let said = statuses(t, found, is_dispatch, is_fire);
     for s in &said {
         if s.status == Dispatched && !is_dispatch {
             continue;
@@ -126,6 +166,9 @@ pub fn assign(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<UnitMention> 
         }
         if who.is_empty() && s.status == Dispatched {
             who = units.iter().map(|u| u.0.name.clone()).collect();
+        }
+        if let ([(one, _)], true, true) = (&units[..], who.is_empty(), s.of_only) {
+            who = vec![one.name.clone()];
         }
         for name in &who {
             if let Some((u, _)) = units.iter_mut().find(|u| u.0.name == *name) {
@@ -220,7 +263,7 @@ mod tests {
 
     fn read(s: &str, dispatch: bool) -> Vec<(String, &'static str)> {
         let t = Text::new(s);
-        assign(&t, &units::find(&t), dispatch).into_iter().map(|u| (u.name, u.status.map_or("-", UnitStatus::as_str))).collect()
+        assign(&t, &units::find(&t), dispatch, true).into_iter().map(|u| (u.name, u.status.map_or("-", UnitStatus::as_str))).collect()
     }
 
     #[test]
@@ -259,6 +302,35 @@ mod tests {
         ] {
             assert_eq!(read(said, dispatch), want.into_iter().map(|(a, b)| (a.to_string(), b)).collect::<Vec<_>>(), "{said}");
         }
+    }
+
+    #[test]
+    fn a_crew_that_is_ready_is_done() {
+        for (said, want) in [
+            ("Ambulance 742 communications, you can hold us ready. Patient refusal.", "available"),
+            ("Ambulance 742, you can hold me ready, PD matter.", "available"),
+            ("Ambulance 742 ready, BLS.", "available"),
+            ("Ambulance 742 is ready to be less. Be less.", "available"),
+            ("Ambulance 742 is ready with a refusal.", "available"),
+            ("Engine 74. No odors, no readings. We're ready.", "available"),
+            ("Engine 74 is ready.", "available"),
+            ("Ambulance 742, you can hold us ready, patient refusal.", "available"),
+            ("Ambulance 742, we're ready with the BLS transport.", "available"),
+            ("Ambulance 742, can you hold us for a refusal?", "on_scene"),
+            ("Engine 74, we're ready for water.", "-"),
+            ("Engine 74, line is stretched, we're ready.", "-"),
+            ("Engine 74 is ready, charge the line.", "-"),
+            ("Engine 74, are you ready?", "-"),
+            ("Engine 74, let me know when you're ready.", "-"),
+            ("Engine 74, I'm ready, go ahead.", "-"),
+            ("Engine 74, ready to copy.", "-"),
+            ("Engine 74, let us know if they can hold us ready.", "-"),
+            ("Ambulance 742, we're getting the patient ready for transport.", "-"),
+        ] {
+            assert_eq!(read(said, false)[0].1, want, "{said}");
+        }
+        let t = Text::new("Charles 34 is ready.");
+        assert_eq!(assign(&t, &units::find(&t), false, false)[0].status, None);
     }
 
     #[test]
