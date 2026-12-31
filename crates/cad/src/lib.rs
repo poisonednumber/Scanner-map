@@ -227,7 +227,9 @@ impl Cad {
 fn rest_is_clear(i: &Incident, now: i64) -> Option<&str> {
     let said_so = i.units.iter().filter(|u| u.cleared_at.is_some() && matches!(u.status, UnitStatus::Available | UnitStatus::OutOfService)).max_by_key(|u| u.cleared_at)?;
     let with_patient = i.units.iter().any(|u| u.cleared_at.is_none() && u.service == Service::Ems);
-    (!with_patient && now - i.updated_at > REST_CLEAR).then_some(said_so.name.as_str())
+    // Crews at a fire go inside and say nothing for a while.
+    let at_work = i.category == "fire" && i.units.iter().filter(|u| u.cleared_at.is_none() && u.status == UnitStatus::OnScene).count() > 1;
+    (!with_patient && !at_work && now - i.updated_at > REST_CLEAR).then_some(said_so.name.as_str())
 }
 
 /// Carries out what was decided.
@@ -300,6 +302,10 @@ fn apply(b: &mut Board, f: &Facts, ex: &Extraction, verdict: Verdict, fresh: boo
 fn is_meant(s: IncidentStatus, i: &Incident, f: &Facts) -> bool {
     if f.outcome.is_some_and(|o| o >= s) {
         return true;
+    }
+    // "We'll be out investigating, you can cancel the squad" lets one go, not everybody.
+    if s == IncidentStatus::Closed && (f.staying || !f.leaving && f.units.iter().any(|m| m.status == Some(UnitStatus::OnScene))) {
+        return false;
     }
     // One engine back in service is not the end of what others are still at.
     let last = || i.units.iter().filter(|u| u.cleared_at.is_none()).count() <= 1;

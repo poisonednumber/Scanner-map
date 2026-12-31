@@ -169,6 +169,13 @@ static LEAVING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:in|t
 
 static LATER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:not|isn'?t|aren'?t|until|once|when|before)\b[^.!?,]*$").expect("regex"));
 
+/// "We'll be out investigating, you can cancel the squad": one is let go, whoever speaks isn't done.
+static STAYING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:we|i)(?:'?ll| will|'?re| are|'?m| am)? (?:going to )?(?:be )?(?:still )?(?:out )?(?:investigat(?:e|ing)|check(?:ing)? (?:it|this) out|remain(?:ing)?|stay(?:ing)?|standing by|on (?:the )?(?:scene|location))\b").expect("regex"));
+
+pub fn is_staying(text: &str) -> bool {
+    // "Were" is often how "we're" is written down, but not after another "we".
+    STAYING.find_iter(text).any(|m| !LATER.is_match(&text[..m.start()]) && !text[..m.start()].trim_end().to_lowercase().ends_with("we"))
+}
 pub fn is_head_count(text: &str) -> bool {
     HEAD_COUNT.is_match(text)
 }
@@ -247,6 +254,16 @@ mod tests {
         assert!(!is_head_count("Engine 74, partial collapse, Park Street side"));
         for (said, want) in [("Engine 74 is back in service.", true), ("False alarm, we're clear.", true), ("Until we are in service", false), ("We are not in service yet", false), ("Let me know if you are clear of the scene", false), ("Engine 74, pull a second line.", false)] {
             assert_eq!(is_leaving(said), want, "{said}");
+        }
+    }
+
+    #[test]
+    fn who_stays() {
+        for (said, want) in [
+            ("Two vehicles, minor damage. We will be out investigating. You can cancel the squad.", true), ("We'll be remaining on scene.", true), ("I'm still on scene.", true), ("Were going to be out investigating.", true),
+            ("No hazard found, engine 74 is back in service.", false), ("We were investigating, nothing found.", false), ("Until we are on scene, keep them coming.", false),
+        ] {
+            assert_eq!(is_staying(said), want, "{said}");
         }
     }
 

@@ -1116,3 +1116,32 @@ async fn a_fire_called_over_too_soon_comes_back() {
     assert_eq!(r.say(800, DISPATCH, 101, "Engine 74 on scene.").await, Some(next));
     assert!(r.incident(id).closed_at.is_some());
 }
+
+#[tokio::test]
+async fn crews_at_a_fire_may_be_quiet_for_a_while() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(240, TAC, 101, "Engine 74 on scene, smoke showing.").await;
+    r.say(260, TAC, 112, "Truck 12 on scene.").await;
+    r.say(280, TAC, 104, "Battalion Chief 704 on scene.").await;
+    r.say(300, TAC, 131, "Medic 25 is in service.").await;
+    r.say(600, TAC, 112, "Truck 12 is back in service.").await;
+    r.wait_until(600 + 15 * 60).await;
+    assert_eq!(r.incident(id).closed_at, None, "two are still inside");
+    // With one left it goes as before.
+    r.say(1600, TAC, 104, "Battalion Chief 704 is in service.").await;
+    r.wait_until(1600 + 11 * 60).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("quiet"));
+}
+
+#[tokio::test]
+async fn letting_one_crew_go_does_not_end_it_for_who_stays() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Engine 19, Medic 31, personal injury collision, Georgia Avenue and Colesville Road.").await.unwrap();
+    let over = || Extraction { incident_status: Some(IncidentStatus::Closed), is_incident_related: true, by: "ai".into(), ..Default::default() };
+    r.say_read(120, DISPATCH, 119, "Two vehicles, minor damage. We will be out investigating. You can cancel the medic and put them back in service.", over()).await;
+    assert_eq!(r.incident(id).closed_at, None);
+    r.say(130, DISPATCH, 119, "Engine 19 on scene.").await;
+    assert_eq!(r.say_read(400, DISPATCH, 119, "Engine 19, no more help needed, you can close this one out.", over()).await, Some(id));
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
+}
