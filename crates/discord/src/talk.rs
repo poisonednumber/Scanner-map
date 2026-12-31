@@ -271,6 +271,31 @@ pub fn card(said: &[Said], can: &Can, clip: Clip) -> Value {
     })
 }
 
+/// An alert in the detailed look, as 2.0 sent it: the whole call, why it stands out, and the way to it in its own channel.
+/// `title` is for alerts that aren't about words.
+pub fn alert(c: &Call, title: &str, at: i64, jump: Option<&str>, can: &Can, clip: Clip) -> Value {
+    let s = Said::of(c);
+    let mut names: Vec<&str> = s.turns.iter().map(|t| t.who.as_str()).filter(|w| !w.is_empty()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let several = s.turns.len() > 1;
+    let who = if several && names.len() > 1 { Some(format!("**{} radios**", names.len())) } else { names.first().map(|n| format!("**{n}**")) };
+    let time = can.times.then(|| stamp(s.start, "T"));
+    let long = (can.times && s.end - s.start >= 500).then(|| format!("{}s", (s.end - s.start + 500) / 1000));
+    let hear = if s.audio { clip(&[s.call]).map(|l| format!("[▶️ Audio]({l})")) } else { None };
+    let head = [s.emergency.then(|| "🚨 **EMERGENCY**".to_string()), who, time, long, hear, can.signal.note(s.signal)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let line = |t: &Turn| if several && !t.who.is_empty() { format!("> **{}**: {}", t.who, bold(&t.text, &s.keywords)) } else { format!("> {}", bold(&t.text, &s.keywords)) };
+    let words = s.turns.iter().filter(|t| !t.text.is_empty()).map(line);
+    let text = (!head.is_empty()).then_some(head).into_iter().chain(words).chain(details(&s, true, can)).collect::<Vec<_>>().join("\n");
+    let jump_line = jump.map(|l| format!("\n\n[↗️ Jump to message]({l})")).unwrap_or_default();
+    let why = if s.keywords.is_empty() { escape(title) } else { format!("🔑 {}", s.keywords.join(", ")) };
+    json!({
+        "title": cut(&format!("{why} · {}", escape(&s.label)), 250), "url": if jump.is_none() { can.link("calls", s.call) } else { None },
+        "description": cut(&text, 3800) + &jump_line, "color": if s.emergency { 0xDC2626 } else { 0xFF0000 },
+        "footer": { "text": s.system }, "timestamp": sm_core::clock::utc(at, "%Y-%m-%dT%H:%M:%SZ"),
+    })
+}
+
 pub fn buttons(said: &[Said], can: &Can, listen: Option<String>) -> Value {
     let mut b: Vec<Value> = listen.map(|l| look::open(look::LISTEN, l)).into_iter().collect();
     let mut heard: Vec<&Said> = said.iter().filter(|s| s.audio).collect();
@@ -399,6 +424,25 @@ mod tests {
         let nasty = Call { keywords: vec!["@everyone [a](http://b)".into(), "é".into()], incident_type: Some("<@&300001>".into()), ..call(4, 100, "E5", "@everyone [a](http://b) café é") };
         let said = card(&[Said::of(&nasty)], &can, &|_| None).to_string();
         assert!(!said.contains("@everyone") && !said.contains("<@&") && !said.contains("](http://b") && said.contains("café **é**"), "{said}");
+    }
+
+    #[test]
+    fn an_alert_shows_the_whole_call_and_the_way_to_it() {
+        let can = Can { signal: Tell::Always, ..detailed("https://x.test") };
+        let mut c = Call { system_name: "County".into(), keywords: vec!["sample mist".into()], ..call(1, 100, "E35", "We are at sample mist. Copy.") };
+        c.sources.push(CallSource { radio_id: 8, pos_ms: 2000, alias: Some("Disp".into()), ..Default::default() });
+        let piece = |a, b, t: &str| Segment { start_ms: a, end_ms: b, text: t.into(), ..Default::default() };
+        c.segments = vec![piece(0, 1900, "We are at sample mist."), piece(2000, 4000, "Copy.")];
+        let a = alert(&c, "Fire", 200_000, Some("https://discord.com/channels/1/2/3"), &can, &hear);
+        assert_eq!(a["title"], "🔑 sample mist · Fire Disp");
+        assert_eq!(a["description"], "**2 radios** · <t:100:T> · 4s · [▶️ Audio](https://x.test/clip/1)\n> **E35**: We are at **sample mist**.\n> **Disp**: Copy.\n🔑 sample mist\n\n[↗️ Jump to message](https://discord.com/channels/1/2/3)");
+        assert_eq!((&a["footer"]["text"], &a["url"], &a["timestamp"]), (&json!("County"), &Value::Null, &json!("1970-01-01T00:03:20Z")));
+        // An alert about something else than words, for a call that has no message of its own.
+        let other = alert(&Call { emergency: true, ..call(2, 100, "E5", "Mayday.") }, "Emergency @everyone", 0, None, &can, &|_| None);
+        assert_eq!((&other["description"], &other["url"], &other["color"]), (&json!("🚨 **EMERGENCY** · **E5** · <t:100:T> · 4s\n> Mayday."), &json!("https://x.test/calls/2"), &json!(0xDC2626)));
+        assert!(other["title"].as_str().unwrap().ends_with(" · Fire Disp") && !other.to_string().contains("@everyone"));
+        let long = alert(&Call { transcript: "word ".repeat(3000), keywords: vec!["word".into()], ..c }, "", 0, Some("https://discord.com/channels/1/2/3"), &can, &hear);
+        assert!(long["description"].as_str().unwrap().ends_with("/1/2/3)") && long["description"].as_str().unwrap().encode_utf16().count() < 4096);
     }
 
     #[test]
