@@ -22,7 +22,7 @@
 Scanner Map listens to your radio recorder, writes down what was said, works out where it happened, and shows it as it unfolds: pins on a map,
 a dispatch board with incidents and units, alerts on your phone, and Discord. It's one program that runs on your own computer, with nothing else to install on Windows and Linux.
 
-> **Version 3 is a complete rewrite, and it's in beta.** [What's new in beta 7](docs/releases/3.0.0-beta.7.md). It has mostly been used on Windows with an NVIDIA card. Linux, macOS, Docker, and AMD and Intel
+> **Version 3 is a complete rewrite, and it's in beta.** [What's new in beta 8](docs/releases/3.0.0-beta.8.md). It has mostly been used on Windows with an NVIDIA card. Linux, macOS, Docker, and AMD and Intel
 > graphics are new, so please tell us how it goes, on [Discord](https://discord.gg/X7vej75zZy) or under [issues](https://github.com/poisonednumber/Scanner-map/issues).
 
 ## Install

@@ -70,6 +70,9 @@ pub struct Memory {
     pub given: Option<(i64, i64)>,
     /// The note as the AI wrote it. Another one in its place is somebody else's.
     pub note: Option<String>,
+    /// When somebody said they were clear while no unit was known to be on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleared_at: Option<i64>,
     /// An incident that is probably the same event, and those a person said are not.
     pub same: Option<i64>,
     pub not_same: Vec<i64>,

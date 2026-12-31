@@ -18,12 +18,21 @@ const STATES: &[&str] = &[
     "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia", "washington", "west virginia",
     "wisconsin", "wyoming", "dc", "district of columbia",
 ];
+/// What is written right after one of these is the model: "Lexus GS 350".
+const MAKES: &[&str] = &[
+    "acura", "audi", "benz", "bmw", "buick", "cadillac", "chevrolet", "chevy", "dodge", "ford", "genesis", "gmc", "honda", "hyundai", "infiniti", "infinity",
+    "jaguar", "kia", "lexus", "mazda", "mercedes", "nissan", "porsche", "subaru", "tesla", "toyota", "volkswagen", "volvo",
+];
 /// How many words after "tag" a plate may still start.
 const NEAR: usize = 8;
 const LONGEST: usize = 8;
 
 /// Shapes no unit has: two letters or more with four digits, or three letters with three.
 static PLAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\d?[A-Z]{2}\d{4}|[A-Z]{3}\d{3,4}|\d[A-Z]{2}\d{3}[A-Z])$").expect("regex"));
+/// "4471XRAYWilliam" and "5GeorgeYoung3308": all of it in one piece, with nothing else in it.
+static GLUED: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?:\d+|(?i:{}))+$", LETTERS.join("|"))).expect("regex"));
+static GLUED_PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\d+|(?i:{})", LETTERS.join("|"))).expect("regex"));
+static MODEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[A-Z]{1,3}\d{2,3}[A-Z]{0,2}|\d{3}[A-Z]{1,2})$").expect("regex"));
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z0-9]+").expect("regex"));
 static ORDINAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+(?:st|nd|rd|th|s)$").expect("regex"));
 
@@ -121,7 +130,13 @@ pub fn typed(text: &str) -> String {
 }
 
 fn split(text: &str) -> Vec<Word> {
-    WORD.find_iter(text).map(|m| Word { low: m.as_str().to_lowercase(), at: m.range() }).collect()
+    WORD.find_iter(text).flat_map(|m| parts(m.as_str()).into_iter().map(move |p| Word { low: m.as_str()[p.clone()].to_lowercase(), at: m.start() + p.start..m.start() + p.end })).collect()
+}
+fn parts(word: &str) -> Vec<Range<usize>> {
+    let parts: Vec<Range<usize>> = if GLUED.is_match(word) { GLUED_PART.find_iter(word).map(|p| p.range()).collect() } else { vec![] };
+    // Without a number in it, capitals tell "TomNora" from a tomboy.
+    let is_glued = parts.len() > 1 && (word.bytes().any(|b| b.is_ascii_digit()) || parts.iter().all(|p| word.as_bytes()[p.start].is_ascii_uppercase()));
+    if is_glued { parts } else { std::iter::once(0..word.len()).collect() }
 }
 
 pub fn find(text: &str) -> Vec<Plate> {
@@ -132,7 +147,7 @@ pub fn find(text: &str) -> Vec<Plate> {
         let Some(first) = piece_at(&words, i) else { i += 1; continue };
         let cue = cue(&words, i);
         let cued = cue.is_some();
-        let joins = |gap: &str| (1..=3).contains(&gap.len()) && gap.chars().all(|c| c.is_whitespace() || c == ',' || c == '-' || cued && c == '.');
+        let joins = |gap: &str| gap.len() <= 3 && gap.chars().all(|c| c.is_whitespace() || c == ',' || c == '-' || cued && c == '.');
         let mut next = i + first.words;
         let mut run = vec![first];
         while next < words.len() && let Some(p) = piece_at(&words, next).filter(|p| joins(&text[run[run.len() - 1].at.end..p.at.start])) {
@@ -140,7 +155,9 @@ pub fn find(text: &str) -> Vec<Plate> {
             run.push(p);
         }
         let plain = (0..run.len()).find_map(|a| (a + 1..=run.len().min(a + LONGEST)).rev().find(|b| PLAIN.is_match(&joined(&run[a..*b])) && (cued || is_spelled(&run, a, *b))).map(|b| a..b));
-        if let Some(r) = plain.or_else(|| (cued && is_cued(&run)).then_some(0..run.len())) {
+        // Letters said as words are a plate even there: "a Lexus, Tom Nora Sam 350".
+        let is_model = |r: &Range<usize>| r.start == 0 && i > 0 && MAKES.contains(&words[i - 1].low.as_str()) && MODEL.is_match(&joined(&run[r.clone()])) && !run[r.clone()].iter().any(|p| p.is_word);
+        if let Some(r) = plain.or_else(|| (cued && is_cued(&run)).then_some(0..run.len())).filter(|r| !is_model(r)) {
             out.push(Plate { at: run[r.start].at.start..run[r.end - 1].at.end, state: cue.and_then(|c| state_before(&words, c, words.partition_point(|w| w.at.start < run[r.start].at.start))), text: joined(&run[r]) });
         }
         i = next;

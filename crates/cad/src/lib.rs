@@ -209,6 +209,8 @@ impl Cad {
                     b.close(i.id, "radio", "All units clear", now, None)?;
                 } else if let Some(first) = rest_is_clear(&i, now) {
                     b.close(i.id, "quiet", &format!("{first} cleared and nothing more was heard, so the others are taken to be clear too"), now, None)?;
+                } else if nobody_named && now - i.updated_at > REST_CLEAR && matching::memory(tx, i.id)?.cleared_at.is_some_and(|at| again.is_none_or(|a| at > a)) {
+                    b.close(i.id, "quiet", "An officer cleared and nothing more was heard", now, None)?;
                 } else if now - i.updated_at > limit {
                     b.close(i.id, "quiet", &format!("Nothing heard for {} minutes", (now - i.updated_at) / MINUTE), now, None)?;
                 }

@@ -27,6 +27,12 @@ const ROADS: &[(i64, &str, f64, f64, &[i64])] = &[
     (14, "Quarrystone Cir", 39.220, -77.020, &[]),
     (15, "Orchardgate Dr", 39.151, -77.150, &[]),
     (24, "FM 1960", 39.350, -77.300, &[2100, 2300]),
+    (25, "6th St", 39.320, -77.020, &[23140, 23100, 1200, 210]),
+    (26, "43rd Ct", 39.330, -77.060, &[7253]),
+    (27, "2nd Ave", 39.310, -77.150, &[3560]),
+    (28, "62nd Ave", 39.280, -77.080, &[3500]),
+    (30, "6th Pl", 39.370, -77.200, &[1932]),
+    (29, "1206th St", 39.290, -77.120, &[]),
     (16, "Harborside Head Hwy", 39.260, -77.200, &[7332]),
     (22, "Lanternhouse Road", 39.350, -77.100, &[19310]),
     (23, "Lantern House Rd", 39.3525, -77.100, &[19310]),
@@ -53,6 +59,8 @@ fn town() -> (tempfile::TempDir, Geo) {
         for (road, side, a, b) in RANGES {
             c.execute("INSERT INTO ranges(road_id,fips,side,a,b,geom) SELECT road_id,fips,?2,?3,?4,geom FROM lines WHERE road_id=?1", (road, side, a, b))?;
         }
+        // Another end of 6th Place, with its numbers but no buildings.
+        c.execute("INSERT INTO ranges(road_id,fips,side,a,b,geom) VALUES(30,'00001',0,19300,19318,?1)", [blob(&[(39.380, -77.021), (39.380, -77.019)])])?;
         // One long road north, met twice by each of two others.
         for (id, name, lines) in [(17, "Marigold Tpke", vec![vec![(39.40, -77.40), (39.50, -77.40)]]),
             (18, "Fernhollow Hwy", vec![vec![(39.41, -77.41), (39.41, -77.39)], vec![(39.415, -77.41), (39.415, -77.39)]]),
@@ -273,4 +281,25 @@ async fn the_box_area_helps_and_is_never_needed() {
     assert_eq!(pin(ask_in(&geo, "17202", "Bing Thornwick Court", here).await), None);
     // Systems that never read one out get the plain answer.
     assert_eq!(pin(ask_in(&geo, "5110", "Copper Forest Drive", vec![]).await).as_deref(), Some("5110 Copper Forest Dr"));
+}
+
+#[tokio::test]
+async fn a_house_number_and_a_numbered_street_written_as_one() {
+    let (_d, geo) = town();
+    let at = |street: &'static str| {
+        let (geo, mention) = (&geo, LocationMention { text: street.into(), street: Some(street.into()), ..Default::default() });
+        async move { pin(geo.resolve(&GeoQuery { mention, transcript: format!("{street}, vandalism."), ..Default::default() }).await.unwrap()) }
+    };
+    assert_eq!(at("231406th Street").await.as_deref(), Some("23140 6th St"));
+    assert_eq!(at("725343rd Court").await.as_deref(), Some("7253 43rd Ct"));
+    // 23100 and 6th, added up.
+    assert_eq!(at("23106th Street").await.as_deref(), Some("23100 6th St"));
+    // Both 3560 2nd and 3500 62nd exist, and nothing tells which.
+    assert_eq!(at("3562nd Avenue").await, None);
+    // A real 1206th Street, though 1200 6th Street exists too.
+    assert!(at("1206th Street").await.is_none_or(|l| l.starts_with("1206th St")));
+    // 1932 on the one side of town, and 19320 right beside the last number that is known on the other.
+    assert_eq!(at("19326th Place").await, None);
+    // No such house.
+    assert_eq!(at("990006th Street").await, None);
 }

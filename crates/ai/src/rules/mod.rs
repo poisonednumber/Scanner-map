@@ -107,7 +107,7 @@ pub(crate) fn usual_priority(kind: &str) -> Option<Priority> {
 }
 
 fn has_point(m: &LocationMention) -> bool {
-    m.house_number.is_some() || !m.cross_streets.is_empty() || m.place.is_some()
+    m.house_number.is_some() || !m.cross_streets.is_empty() || m.place.is_some() || m.street.as_deref().is_some_and(sm_geo::words::has_number_inside)
 }
 
 pub fn extract(req: &ExtractRequest) -> Extraction {

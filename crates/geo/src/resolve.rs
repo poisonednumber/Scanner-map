@@ -72,6 +72,8 @@ const CROSS_ONLY_M: f64 = 400.0;
 const FOUND: f64 = 0.55;
 /// Joining two words that a comma keeps apart takes a road of just that name.
 const WHOLE_NAME: f64 = 0.99;
+/// A house number and a street that had to be taken apart first are a little less sure.
+const RUN_TOGETHER: f64 = 0.93;
 /// The middle of a street this short is close to every house on it.
 const SHORT_STREET_M: f64 = 600.0;
 /// A street's numbers say something about a missing one only when there are a few of them.
@@ -648,6 +650,30 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    /// "231406th Street": what it can be taken apart into, where the map has just that street with just that number.
+    /// That it is in the channel's own county, and nowhere else as well, is all there is to go by.
+    fn run_together(&self, m: &LocationMention) -> Result<Vec<Cand>> {
+        let mut out: Vec<Cand> = vec![];
+        let home = self.own_county();
+        for (n, street) in words::run_together(m.street.as_deref().unwrap_or_default()) {
+            let known: Vec<Match> = self.streets(&street).into_iter().filter(|s| s.like >= EXACT && !s.other && s.alias_of.is_none()).collect();
+            let apart = LocationMention { house_number: Some(n.to_string()), street: Some(street), ..m.clone() };
+            let houses = self.numbered(&apart, n.into(), &known)?.into_iter().filter(|c| c.method != GeoMethod::Street && home.is_none_or(|(_, outline, _)| plane::dist_to_area(c.at, outline) < 1500.0));
+            out.extend(houses.map(|mut c| {
+                c.score *= RUN_TOGETHER;
+                c.reasons.push("the house number and the street were written as one number".into());
+                c
+            }));
+        }
+        if m.cross_streets.is_empty() && out.iter().any(|c| plane::dist(c.at, out[0].at) > ANOTHER_STREET_M) {
+            for c in &mut out {
+                c.score = c.score.min(TOSS_UP);
+                c.reasons.push("but it can be taken apart in more than one way".into());
+            }
+        }
+        Ok(out)
+    }
+
     /// Why a number can't be on a street: every known one is far from it.
     fn impossible(&self, n: i64, road: &Road) -> Result<Option<String>> {
         Ok(self.store.numbers(road.id)?.filter(|k| k.2 >= ENOUGH_NUMBERS && (n < k.0 - NUMBER_GAP || n > k.1 + NUMBER_GAP))
@@ -684,6 +710,10 @@ impl<'a> Resolver<'a> {
             for s in streets.iter().filter(|s| s.like >= SAME_NAME && s.alias_of.is_none()) {
                 found.extend(self.stuttered(s.road, n)?);
             }
+        }
+        // Some farm counties do have a 1200th Street.
+        if said.is_none() && streets.first().is_none_or(|s| s.like < EXACT) {
+            found.extend(self.run_together(m)?);
         }
         if m.text.to_lowercase().contains("exit") {
             found.extend(self.exit(&m.text, &streets)?);

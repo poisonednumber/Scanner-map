@@ -21,12 +21,31 @@ const STATES = new Set((
   'mississippi,missouri,montana,nebraska,nevada,new hampshire,new jersey,new mexico,new york,north carolina,north dakota,ohio,oklahoma,oregon,pennsylvania,rhode island,south carolina,south dakota,tennessee,' +
   'texas,utah,vermont,virginia,washington,west virginia,wisconsin,wyoming,dc,district of columbia'
 ).split(','))
+/** What is written right after one of these is the model: "Lexus GS 350". */
+const MAKES = new Set((
+  'acura audi benz bmw buick cadillac chevrolet chevy dodge ford genesis gmc honda hyundai infiniti infinity jaguar kia lexus mazda mercedes nissan porsche subaru tesla toyota volkswagen volvo'
+).split(' '))
+const MODEL = /^(?:[A-Z]{1,3}\d{2,3}[A-Z]{0,2}|\d{3}[A-Z]{1,2})$/
 /** How many words after "tag" a plate may still start. */
 const NEAR = 8
 const LONGEST = 8
 
+/** "4471XRAYWilliam" and "5GeorgeYoung3308": all of it in one piece, with nothing else in it. */
+const GLUED_PART = `\\d+|${Object.keys(LETTERS).join('|')}`
+const GLUED = new RegExp(`^(?:${GLUED_PART})+$`, 'i')
+
 interface Word { low: string; start: number; end: number }
 interface Piece { chars: string; low: string; start: number; end: number; at: number; isWord: boolean; isMixed: boolean }
+
+function split(text: string): Word[] {
+  return [...text.matchAll(/[A-Za-z0-9]+/g)].flatMap((m) => {
+    const word = m[0]
+    const parts = GLUED.test(word) ? [...word.matchAll(new RegExp(GLUED_PART, 'gi'))].map((p) => ({ text: p[0], at: p.index })) : []
+    // Without a number in it, capitals tell "TomNora" from a tomboy.
+    const isGlued = parts.length > 1 && (/\d/.test(word) || parts.every((p) => /^[A-Z]/.test(p.text)))
+    return (isGlued ? parts : [{ text: word, at: 0 }]).map((p) => ({ low: p.text.toLowerCase(), start: m.index + p.at, end: m.index + p.at + p.text.length }))
+  })
+}
 
 function pieceAt(words: Word[], i: number): Piece | null {
   const w = words[i]!
@@ -73,7 +92,7 @@ export const bare = (plate: string) => plate.replaceAll(' ', '')
 export const written = (plate: string) => plate.match(/^(\d?[A-Z]{2,3})(\d{3,4}[A-Z]?)$/)?.slice(1).join(' ') ?? plate
 
 export function plates(text: string): Plate[] {
-  const words: Word[] = [...text.matchAll(/[A-Za-z0-9]+/g)].map((m) => ({ low: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length }))
+  const words = split(text)
   const out: Plate[] = []
   let i = 0
   while (i < words.length) {
@@ -81,7 +100,7 @@ export function plates(text: string): Plate[] {
     if (!first) { i++; continue }
     const cue = words.slice(Math.max(0, i - NEAR), i).findLastIndex((w, k, all) => CUES.has(w.low) && all[k + 1]?.low !== 'group')
     const cueAt = cue < 0 ? -1 : Math.max(0, i - NEAR) + cue
-    const joins = cueAt < 0 ? /^[\s,-]{1,3}$/ : /^[\s,.-]{1,3}$/
+    const joins = cueAt < 0 ? /^[\s,-]{0,3}$/ : /^[\s,.-]{0,3}$/
     const run = [first]
     let next = first.start === words[i]!.start && first.end === words[i]!.end ? i + 1 : i + 2
     while (next < words.length) {
@@ -94,7 +113,9 @@ export function plates(text: string): Plate[] {
     const isSpelled = (p: Piece[]) => p.filter((x) => x.isWord).length >= 2 && p.some((x) => x.isWord && !SIDES.has(x.low)) && !/^\d{3}/.test(run[run.indexOf(p.at(-1)!) + 1]?.chars ?? '')
     const plain = within(run, (p, s) => isPlain(s) && (cueAt >= 0 || isSpelled(p)))
     const found = plain ?? (cueAt >= 0 && isCued(run, run.map((p) => p.chars).join('')) ? run : null)
-    if (found) out.push({ start: found[0]!.start, end: found.at(-1)!.end, plate: written(found.map((p) => p.chars).join('')), state: cueAt < 0 ? null : stateBefore(words, cueAt - 3, found[0]!.at) })
+    // Letters said as words are a plate even there: "a Lexus, Tom Nora Sam 350".
+    const isModel = found?.[0] === first && MAKES.has(words[i - 1]?.low ?? '') && MODEL.test(found.map((p) => p.chars).join('')) && !found.some((p) => p.isWord)
+    if (found && !isModel) out.push({ start: found[0]!.start, end: found.at(-1)!.end, plate: written(found.map((p) => p.chars).join('')), state: cueAt < 0 ? null : stateBefore(words, cueAt - 3, found[0]!.at) })
     i = next
   }
   return out

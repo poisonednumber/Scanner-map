@@ -4497,7 +4497,7 @@ dependencies = [
 
 [[package]]
 name = "scanner-map"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4975,7 +4975,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "sm-ai"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "regex",
@@ -4992,7 +4992,7 @@ dependencies = [
 
 [[package]]
 name = "sm-audio"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "rustfft",
@@ -5002,7 +5002,7 @@ dependencies = [
 
 [[package]]
 name = "sm-cad"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5020,7 +5020,7 @@ dependencies = [
 
 [[package]]
 name = "sm-core"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5036,7 +5036,7 @@ dependencies = [
 
 [[package]]
 name = "sm-discord"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -5069,7 +5069,7 @@ dependencies = [
 
 [[package]]
 name = "sm-engine"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5094,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "sm-geo"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "flate2",
@@ -5113,7 +5113,7 @@ dependencies = [
 
 [[package]]
 name = "sm-ingest"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5138,7 +5138,7 @@ dependencies = [
 
 [[package]]
 name = "sm-server"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "argon2",
@@ -5182,7 +5182,7 @@ dependencies = [
 
 [[package]]
 name = "sm-speech"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "regex",
@@ -5199,7 +5199,7 @@ dependencies = [
 
 [[package]]
 name = "sm-storage"
-version = "3.0.0-beta.7"
+version = "3.0.0-beta.8"
 dependencies = [
  "anyhow",
  "axum",

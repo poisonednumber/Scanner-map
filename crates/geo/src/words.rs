@@ -168,6 +168,33 @@ pub fn ordinals(words: Vec<String>) -> Vec<String> {
     out
 }
 
+/// "231406th Street" is 23140 6th Street written in one piece, and "23106th Street" may be 23100 6th Street, added up.
+/// Every house number and street it can stand for; only a map tells which of them exist.
+pub fn run_together(street: &str) -> Vec<(u32, String)> {
+    let words: Vec<&str> = street.split_whitespace().collect();
+    let Some((at, digits)) = words.iter().enumerate().find_map(|(i, w)| Some((i, glued_ordinal(w)?))).filter(|(at, _)| at + 1 < words.len()) else { return vec![] };
+    let rest = words[at + 1..].join(" ");
+    let split = |tail: usize| {
+        let (head, last) = digits.split_at(digits.len().checked_sub(tail).filter(|n| *n > 0)?);
+        let (house, named) = (head.parse::<u32>().ok()?, last.parse::<u32>().ok()?);
+        let is_street = !last.starts_with('0') && words[at].to_lowercase().ends_with(&suffixed(named));
+        is_street.then(|| [house, house * 10u32.pow(tail as u32)].into_iter().filter(|n| (10..100_000).contains(n)).map(|n| (n, format!("{} {rest}", suffixed(named)))).collect::<Vec<_>>())
+    };
+    (1..=3).filter_map(split).flatten().collect()
+}
+
+/// The digits of "231406th". Hardly any street has a number that high, so a house number is in it.
+fn glued_ordinal(word: &str) -> Option<&str> {
+    let digits = word.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let end = word[digits.len()..].to_lowercase();
+    (matches!(end.as_str(), "st" | "nd" | "rd" | "th") && (4..=8).contains(&digits.len()) && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+}
+
+/// Whether a house number is hidden in the name of this street.
+pub fn has_number_inside(street: &str) -> bool {
+    !run_together(street).is_empty()
+}
+
 pub fn suffixed(n: u32) -> String {
     let s = match (n % 100, n % 10) { (11..=13, _) => "th", (_, 1) => "st", (_, 2) => "nd", (_, 3) => "rd", _ => "th" };
     format!("{n}{s}")
@@ -176,6 +203,16 @@ pub fn suffixed(n: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_house_number_and_a_numbered_street_in_one_piece() {
+        let has = |said: &str, n: u32, street: &str| run_together(said).contains(&(n, street.to_string()));
+        assert!(has("231406th Street", 23140, "6th Street") && has("so 725343rd Court", 7253, "43rd Court") && has("371221st Ave", 3712, "21st Ave"));
+        assert!(has("23106th Street", 23100, "6th Street") && has("4871st Place", 4800, "71st Place"), "added up");
+        for said in ["4th Street", "168th Street", "13019 Street", "0640th Ave", "231406th", "Hartford Drive", "231402th Street", ""] {
+            assert_eq!(run_together(said), vec![], "{said}");
+        }
+    }
 
     #[test]
     fn reads_numbers_the_way_they_are_said() {

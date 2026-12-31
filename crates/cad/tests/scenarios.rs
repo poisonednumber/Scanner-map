@@ -931,6 +931,27 @@ async fn an_incident_nobody_is_known_to_be_on_doesnt_linger() {
     assert_eq!(r.incident(shots).close_reason.as_deref(), Some("quiet"));
 }
 
+/// Officers nobody caught the name of still say when they are done.
+#[tokio::test]
+async fn an_officer_nobody_can_name_clears_it() {
+    let r = Radio::new(None);
+    let fight = r.say(0, POLICE, 700, "We've got a fight at 4511 Walsh Street.").await.unwrap();
+    assert_eq!(r.say(60, POLICE, 700, "You can show me clear.").await, Some(fight));
+    assert!(r.incident(fight).units.is_empty());
+    r.wait_until(10 * 60).await;
+    assert_eq!(r.incident(fight).closed_at, None, "somebody may still say more");
+    r.wait_until(12 * 60).await;
+    assert_eq!(r.incident(fight).close_reason.as_deref(), Some("quiet"));
+
+    // Somebody on the way after that isn't clear.
+    let r = Radio::new(None);
+    let fight = r.say(0, POLICE, 700, "We've got a fight at 4511 Walsh Street.").await.unwrap();
+    r.say(60, POLICE, 700, "You can show me clear.").await;
+    assert_eq!(r.say(90, POLICE, 700, "I'm on the way.").await, Some(fight));
+    r.wait_until(13 * 60).await;
+    assert_eq!(r.incident(fight).closed_at, None);
+}
+
 /// An AI that answers the same each time, and remembers what it was asked.
 #[derive(Default)]
 struct Helper { note: Option<&'static str>, over: Option<&'static str>, same: bool, fails: bool, asked: Mutex<Vec<String>> }

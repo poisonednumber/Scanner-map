@@ -2,11 +2,12 @@
 //! The model understands context; the rules quote exactly. Neither may add an address or a unit that wasn't said.
 
 use crate::rules;
+use regex::Regex;
 use serde_json::Value;
 use sm_core::{CATEGORIES, Extraction, IncidentStatus, LocationMention, Priority, UnitMention, UnitStatus};
 use sm_geo::street::{kind_of, dir_of};
 use sm_geo::words;
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::LazyLock};
 
 /// The words and numbers of a transcript.
 struct Said {
@@ -286,6 +287,33 @@ fn without_crew(name: &str) -> Option<&str> {
     rest.ends_with(|c: char| c.is_ascii_digit()).then_some(rest)
 }
 
+/// "10-4, Dana" is an answer, not number 104 on Dana. A street that says it is one stays, without the number.
+pub fn without_ten_four(ex: Extraction, transcript: &str) -> Extraction {
+    static TEN_FOUR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b10[- ]4\b").expect("regex"));
+    const READ: &str = "104";
+    if !TEN_FOUR.is_match(transcript) || tokens(&TEN_FOUR.replace_all(transcript, " ")).iter().any(|w| w == READ) {
+        return ex;
+    }
+    let place = |l: LocationMention| {
+        if l.house_number.as_deref() != Some(READ) {
+            return Some(l);
+        }
+        let is_street = l.street.as_deref().is_some_and(|s| tokens(s).last().is_some_and(|w| kind_of(w).is_some()));
+        let text = [READ, "10-4", "10 4"].iter().find_map(|n| l.text.trim_start().strip_prefix(n)).map_or(l.text.as_str(), str::trim_start).to_string();
+        is_street.then_some(LocationMention { house_number: None, text, ..l })
+    };
+    let others = ex.others.into_iter().map(|o| without_ten_four(o, transcript)).collect();
+    Extraction { locations: ex.locations.into_iter().filter_map(place).collect(), others, ..ex }
+}
+
+/// "Ambulance 5, priority 3, Maple Grove": a crew on its way to a hospital, which a model takes for a call there. One that
+/// says what is wrong, or gives an address, is a call.
+fn is_transport(ai: &Extraction, transcript: &str) -> bool {
+    static LEVEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bpriority,? (?:one|two|three|four|[1-4])\b").expect("regex"));
+    let is_general = ai.category.as_deref() == Some("medical") && ai.incident_type.as_deref().is_none_or(|t| t == general("medical"));
+    is_general && LEVEL.is_match(transcript) && ai.locations.iter().all(|l| l.house_number.is_none() && l.cross_streets.is_empty())
+}
+
 /// "That is clear. 1626 Spring Road and Elm for a minor accident", said at 16:26: dispatchers end with the time, and what
 /// follows it is no house number. One that is read out again, or that starts a block, is meant as an address.
 /// Past midnight some go on with 2419.
@@ -331,7 +359,8 @@ fn join_places(ai: Vec<LocationMention>, r: &[LocationMention]) -> Vec<LocationM
 }
 
 /// One call from both readers.
-fn join(ai: Extraction, r: Extraction) -> Extraction {
+fn join(ai: Extraction, r: Extraction, transcript: &str) -> Extraction {
+    let to_hospital = is_transport(&ai, transcript);
     let locations = join_places(ai.locations, &r.locations);
     let mut units: Vec<UnitMention> = r.units.iter().filter(|u| !rules::is_speaker(u) || ai.units.is_empty()).cloned().collect();
     for u in ai.units {
@@ -346,7 +375,7 @@ fn join(ai: Extraction, r: Extraction) -> Extraction {
     }
     // The model may see a dispatch the rules missed, but only one that says what and where, with nobody already reporting from it.
     let reporting = units.iter().any(|u| rules::is_speaker(u) || u.status.is_some_and(|s| s != UnitStatus::Dispatched));
-    let is_new = r.is_new_dispatch || ai.is_new_dispatch && !locations.is_empty() && !reporting && (ai.incident_type.is_some() || r.incident_type.is_some());
+    let is_new = r.is_new_dispatch || ai.is_new_dispatch && !locations.is_empty() && !reporting && !to_hospital && (ai.incident_type.is_some() || r.incident_type.is_some());
     let is_unknown = r.incident_type.as_deref() == Some(rules::UNKNOWN.name);
     // A follow-up rarely says what the incident is; a model asked anyway makes something up.
     let ai_kind = (is_new && ai.category.as_deref() != Some("other")).then_some((ai.incident_type.clone(), ai.category.clone())).filter(|k| k.0.is_some() && k.1.is_some());
@@ -385,7 +414,7 @@ pub fn merge(answer: &Value, transcript: &str, r: Extraction) -> Extraction {
         ok
     }).collect();
     if extra.is_empty() && mine.len() == 1 {
-        return join(first, mine.remove(0));
+        return join(first, mine.remove(0), transcript);
     }
     if extra.len() + 1 < mine.len() {
         return Extraction { by: "ai".into(), ..r };
@@ -395,7 +424,7 @@ pub fn merge(answer: &Value, transcript: &str, r: Extraction) -> Extraction {
         let i = mine.iter().position(|m| m.locations.iter().any(|a| c.locations.iter().any(|b| rules::same_spot(a, b))));
         let r = i.map(|i| mine.remove(i)).unwrap_or_default();
         let single = Extraction { locations: r.locations.into_iter().filter(|a| c.locations.iter().any(|b| rules::same_spot(a, b))).collect(), units: r.units.into_iter().filter(|u| c.units.is_empty() || c.units.iter().any(|x| same_unit(&x.name, &u.name))).collect(), ..r };
-        join(c, single)
+        join(c, single, transcript)
     };
     // Among calls being sent out, one with crews and nobody reporting is sent out too, whatever the model made of it.
     let sends = r.is_new_dispatch || first.is_new_dispatch;
@@ -499,6 +528,24 @@ mod tests {
         assert_eq!(read("Weapons disturbance 1200 Sample Drive reference number 12."), ("Weapons disturbance".to_string(), Some(Priority::P2)));
         assert_eq!(read("Weapons disturbance 1200 Sample Drive, boyfriend has poured gasoline all over the house."), ("Threat to start a fire".to_string(), Some(Priority::P1)));
         assert_eq!(read("Disturbance 1200 Sample Drive."), ("Disturbance".to_string(), Some(Priority::P3)));
+    }
+
+    #[test]
+    fn an_answer_is_no_house_number() {
+        let read = |said: &str, street: &str| without_ten_four(run(said, answer(json!([{ "house_number": "104", "street": street }]), json!([]))), said).locations.into_iter().map(|l| (l.house_number, l.text)).collect::<Vec<_>>();
+        assert_eq!(read("10-4, Bertram, good night.", "Bertram"), vec![]);
+        assert_eq!(read("10-4 Sample Road, I'll head over.", "Sample Road"), vec![(None, "Sample Road".to_string())]);
+        assert_eq!(read("10-4, 104 Sample Road.", "Sample Road")[0].0.as_deref(), Some("104"));
+        assert_eq!(read("104 Sample Road.", "Sample Road")[0].0.as_deref(), Some("104"));
+    }
+
+    #[test]
+    fn a_crew_on_its_way_to_a_hospital_is_no_new_call() {
+        let new = |said: &str, kind: &str, at: Value| run(said, json!({ "calls": [{ "new_dispatch": true, "type": kind, "category": "medical", "priority": "p3", "locations": [at], "units": [] }] })).is_new_dispatch;
+        let (hospital, house) = (json!({ "place": "Maple Grove" }), json!({ "house_number": "1200", "street": "Sample Drive" }));
+        assert!(!new("Ambulance 5, Priority 3, Maple Grove.", "Medical call", hospital.clone()));
+        assert!(new("Priority 1, Maple Grove, chest pain.", "Chest pain", hospital));
+        assert!(new("Priority 1 at 1200 Sample Drive.", "Medical call", house));
     }
 
     #[test]

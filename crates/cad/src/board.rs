@@ -157,6 +157,14 @@ impl<'a> Board<'a> {
         }
         let old_news = matching::moved_on(&i, &m, f, ex);
         m.touch(f, ex, |unit| i.units.iter().any(|u| u.unit_id == unit));
+        if !old_news && i.units.is_empty() && i.service == Service::Police {
+            let says = |s: fn(UnitStatus) -> bool| ex.units.iter().any(|u| u.status.is_some_and(s));
+            if ex.is_new_dispatch || says(is_working) {
+                m.cleared_at = None;
+            } else if says(|s| s == UnitStatus::Available) {
+                m.cleared_at = Some(f.at);
+            }
+        }
         let locked = self.locked(id)?;
         let free = |field: &str| !locked.iter().any(|l| l == field);
         if ex.is_new_dispatch {

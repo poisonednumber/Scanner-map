@@ -166,8 +166,8 @@ impl Ai {
     }
 
     async fn read(&self, req: &ExtractRequest, prio: Prio) -> Extraction {
-        let no_clock = |ex| check::without_clock(ex, &req.transcript, &req.local_time);
-        let by_rules = no_clock(rules::extract(req));
+        let tidy = |ex| check::without_ten_four(check::without_clock(ex, &req.transcript, &req.local_time), &req.transcript);
+        let by_rules = tidy(rules::extract(req));
         let cfg = self.0.cfg.get();
         if rules::is_trivial(&by_rules, &req.transcript) {
             return by_rules;
@@ -180,7 +180,7 @@ impl Ai {
         }
         let (system, user) = (prompt::extract_system(), prompt::extract_user(req));
         match self.structured(&system, &user, &prompt::extract_schema(), prio, EXTRACT_TOKENS).await {
-            Ok(v) => no_clock(check::merge(&v, &req.transcript, by_rules)),
+            Ok(v) => tidy(check::merge(&v, &req.transcript, by_rules)),
             Err(e) => {
                 tracing::debug!("The rules read this call instead of the AI: {e:#}");
                 // One odd answer would come again; a server that is gone comes back.
