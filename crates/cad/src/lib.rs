@@ -129,7 +129,11 @@ impl Cad {
         Ok(main)
     }
 
-    async fn one(&self, call: Call, ex: Extraction, cfg: Arc<config::Config>, when: When, link: bool) -> Result<Option<i64>> {
+    async fn one(&self, call: Call, mut ex: Extraction, cfg: Arc<config::Config>, when: When, link: bool) -> Result<Option<i64>> {
+        // An AI may take "that's clear" for a unit that is done.
+        if sm_ai::rules::is_understood(&call.transcript) {
+            ex.units.iter_mut().filter(|u| u.status == Some(UnitStatus::Available)).for_each(|u| u.status = None);
+        }
         let (c, x, conf) = (call.clone(), ex.clone(), cfg.clone());
         let look = self.0.db.write_async(move |tx| {
             let mut facts = facts::gather(tx, &c, &x, &conf)?;
@@ -227,7 +231,12 @@ impl Cad {
 fn rest_is_clear(i: &Incident, now: i64) -> Option<&str> {
     let said_so = i.units.iter().filter(|u| u.cleared_at.is_some() && matches!(u.status, UnitStatus::Available | UnitStatus::OutOfService)).max_by_key(|u| u.cleared_at)?;
     let with_patient = i.units.iter().any(|u| u.cleared_at.is_none() && u.service == Service::Ems);
-    (!with_patient && now - i.updated_at > REST_CLEAR).then_some(said_so.name.as_str())
+    // Crews at a fire go inside and say nothing for a while.
+    let at_work = i.category == "fire" && i.units.iter().filter(|u| u.cleared_at.is_none() && u.status == UnitStatus::OnScene).count() > 1;
+    // "Show Squad 19 taking that for Engine 5": whoever joined since is there in its place.
+    let joined = |u: &sm_core::IncidentUnit| [u.dispatched_at, u.en_route_at, u.on_scene_at].into_iter().flatten().min();
+    let relieved = i.units.iter().any(|u| u.cleared_at.is_none() && joined(u).is_some_and(|at| Some(at) >= said_so.cleared_at));
+    (!with_patient && !at_work && !relieved && now - i.updated_at > REST_CLEAR).then_some(said_so.name.as_str())
 }
 
 /// Carries out what was decided.
@@ -255,6 +264,11 @@ fn apply(b: &mut Board, f: &Facts, ex: &Extraction, verdict: Verdict, fresh: boo
             b.join(id, f, ex)?;
             Some(id)
         }
+        Verdict::None if fresh && let Some(id) = matching::still_going(b.tx, f, ex)? => {
+            b.resume(id, f.at, "Still being worked", Some(f.call))?;
+            b.join(id, f, ex)?;
+            Some(id)
+        }
         // An old recording may add to what is open, but doesn't put yesterday's fire on the map.
         Verdict::New if fresh => Some(b.open(f, ex)?),
         _ => {
@@ -279,15 +293,34 @@ fn apply(b: &mut Board, f: &Facts, ex: &Extraction, verdict: Verdict, fresh: boo
     }
     b.positions(f)?;
     let Some(id) = open else { return Ok(id) };
-    b.reported(id, f, &ex.milestones)?;
+    b.reported(id, f, ex)?;
     let locked = b.locked(id)?.iter().any(|l| l == "status");
     let i = b.incident(id)?;
-    match ex.incident_status {
+    match ex.incident_status.filter(|s| is_meant(*s, &i, f)) {
         Some(IncidentStatus::UnderControl) if !locked && i.status < IncidentStatus::UnderControl => b.set_status(id, IncidentStatus::UnderControl, f.at, Some(f.call))?,
         Some(IncidentStatus::Closed) if !locked && !i.pinned => b.close(id, "radio", "Closed over the radio", f.at, Some(f.call))?,
         _ => {}
     }
     Ok(Some(id))
+}
+
+/// Whether the words bear out how an incident is said to stand. An AI is quick to call a fire over, and one taken off
+/// the board while it burns is worse than one left on it a while: there, somebody has to have said so.
+fn is_meant(s: IncidentStatus, i: &Incident, f: &Facts) -> bool {
+    if f.outcome.is_some_and(|o| o >= s) {
+        return true;
+    }
+    // "We'll be out investigating, you can cancel the squad" lets one go, not everybody.
+    if s == IncidentStatus::Closed && (f.staying || !f.leaving && f.units.iter().any(|m| m.status == Some(UnitStatus::OnScene))) {
+        return false;
+    }
+    // "That is clear" often only means "understood", and "I'm clear" is one unit's. When all of them are, it closes by itself.
+    if s == IncidentStatus::Closed && f.only_clear {
+        return false;
+    }
+    // One engine back in service is not the end of what others are still at.
+    let last = || i.units.iter().filter(|u| u.cleared_at.is_none()).count() <= 1;
+    !f.head_count && (i.category != "fire" || s == IncidentStatus::Closed && f.leaving && last())
 }
 
 /// Used by the edits: whether a unit still counts as working.

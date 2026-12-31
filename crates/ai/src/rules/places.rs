@@ -103,7 +103,22 @@ fn street_ending(t: &Text, k: usize, units: &[Found]) -> Option<(usize, usize)> 
 }
 
 /// "Route 29", "I-270", "Interstate 270", "US 29", "Highway 6 west", "FM 1960", "270 northbound".
+/// "FM 1960 Road West" and "1200 West FM 1960" keep their side: the numbers start over on the other one.
 fn route(t: &Text, i: usize) -> Option<(usize, usize)> {
+    let side = |k: usize| matches!(t.low(k), "north" | "south" | "east" | "west") && t.low(k + 1) != "of";
+    let after_number = i > 0 && t.is_number(i - 1) && t.toks[i - 1].stop == 0;
+    if after_number && side(i) && t.toks[i].stop == 0 && t.low(i + 1) == "fm" {
+        return route_alone(t, i + 1).map(|(_, to)| (i, to));
+    }
+    let (from, to) = route_alone(t, i)?;
+    if t.toks[to - 1].stop > 0 {
+        return Some((from, to));
+    }
+    let is_road = matches!(t.low(to), "road" | "rd") && t.toks[to].stop == 0;
+    let to = if is_road && side(to + 1) { to + 2 } else if after_number && t.low(i) == "fm" && side(to) { to + 1 } else { to };
+    Some((from, to))
+}
+fn route_alone(t: &Text, i: usize) -> Option<(usize, usize)> {
     let w = t.low(i);
     let digits = |k: usize| t.toks.get(k).filter(|x| x.low.len() <= 4 && x.low.bytes().take(1).all(|b| b.is_ascii_digit()) && !x.low.ends_with("th")).is_some();
     let glued = w.find(|c: char| c.is_ascii_digit()).filter(|p| *p > 0 && matches!(&w[..*p], "i" | "us" | "md" | "va" | "sr" | "sh" | "fm" | "rt" | "tx"));

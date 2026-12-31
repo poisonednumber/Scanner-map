@@ -146,7 +146,7 @@ pub fn assign(t: &Text, found: &[Found], is_dispatch: bool) -> Vec<UnitMention> 
 }
 
 static OVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:command,? (?:is )?terminat(?:ed|ing)|terminating command|cancel (?:all|the (?:call|assignment|box))|all units (?:can )?(?:clear|cancel|return|go in service)|(?:units|everyone) can clear|disregard (?:the|that) call|call is cancel+ed|scene is (?:clear|secure and clear)|incident (?:is )?(?:closed|terminated))\b").expect("regex"));
-static CONTROLLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:fire(?:'s| is)? (?:is )?(?:under control|knocked(?: down)?|out\b|extinguished)|under control|knock(?:ed)? ?down|bulk of (?:the )?fire|water on the fire|fire'?s out|code 4|code four|everything'?s? (?:is )?(?:secure|under control)|scene (?:is )?secure|one (?:in custody|detained)|in custody|(?:there(?:'?s| is| are) )?no (?:ems|medics?|medical|ambulance|fire department)(?: (?:is |are )?(?:needed|required|necessary)))\b").expect("regex"));
+static CONTROLLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:fire(?:'s| is)? (?:is )?(?:under control|knocked(?: down)?|out\b|extinguished)|under control|knock(?:ed)? ?down|bulk of (?:the )?fire|fire'?s out|code 4|code four|everything'?s? (?:is )?(?:secure|under control)|scene (?:is )?secure|one (?:in custody|detained)|in custody|(?:there(?:'?s| is| are) )?no (?:ems|medics?|medical|ambulance|fire department)(?: (?:is |are )?(?:needed|required|necessary)))\b").expect("regex"));
 
 /// "Cancel all units except Engine 74", "can you advise if the scene is clear?" and "scene is clear, EMS can come in" end nothing.
 fn is_for_all(text: &str, from: usize, to: usize) -> bool {
@@ -160,11 +160,52 @@ fn is_for_all(text: &str, from: usize, to: usize) -> bool {
     !is_question && !ASKS.is_match(&text[start..from]) && !BUT.is_match(&text[to..stop]) && !(text[from..to].to_lowercase().starts_with("scene") && SAFE.is_match(&text[to..]))
 }
 
+/// "Do we have the fire knocked down?", "let me know if it's under control": asked, not told.
+static ASKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:do (?:we|you)|did (?:we|you)|have you|are (?:we|you)|is (?:the|it|that)|if|let (?:me|us) know|advise when)\b[^.!?,]*$").expect("regex"));
+/// "We have par", "looking for accountability": counting heads, which is done while a fire still burns.
+static HEAD_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:pars?|accountability|head ?count)\b").expect("regex"));
+/// What a crew says when there is nothing left for it to do.
+static LEAVING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:in|to) service|false alarm|accidental|disregard|cancel(?:l?ed)?|clear(?:ing)? (?:of |from )?the scene|we(?:'?re| are| were) (?:all )?clear)\b").expect("regex"));
+
+static LATER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:not|isn'?t|aren'?t|until|once|when|before)\b[^.!?,]*$").expect("regex"));
+
+/// "We'll be out investigating, you can cancel the squad": one is let go, whoever speaks isn't done.
+static STAYING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:we|i)(?:'?ll| will|'?re| are|'?m| am)? (?:going to )?(?:be )?(?:still )?(?:out )?(?:investigat(?:e|ing)|check(?:ing)? (?:it|this) out|remain(?:ing)?|stay(?:ing)?|standing by|on (?:the )?(?:scene|location))\b").expect("regex"));
+
+/// "That is clear" is how many dispatchers and officers say "understood".
+static UNDERSTOOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bthat(?:'?s| is)? clear(?:ed)?\b").expect("regex"));
+static CLEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bclear(?:ed)?\b").expect("regex"));
+/// What tells that a job is over, next to what crews say when they leave.
+static ENDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no (?:more |further )?(?:\w+ ){0,2}(?:needed|required|necessary)|no (?:more )?wreckers?|(?:you|they|units|everyone|everybody) can(?: all)? clear|(?:all|both|units)(?: \w+){0,3} clear|clear(?:ed)? (?:the|that|this) (?:scene|call)|back in|unfounded|gone on arrival|goa|false|nothing (?:found|there)|no ?(?:one|body) (?:there|found)|testing)\b").expect("regex"));
+
+/// "Charles 34, that's clear, eyes on the vehicle": an answer, which says nothing about who is done.
+pub fn is_understood(text: &str) -> bool {
+    UNDERSTOOD.is_match(text) && !CLEAR.is_match(&UNDERSTOOD.replace_all(text, "")) && only_says_clear(text)
+}
+/// Whether "clear" is all there is to say that it is over. It may be one unit's own, or mean "understood".
+pub fn only_says_clear(text: &str) -> bool {
+    CLEAR.is_match(text) && !is_leaving(text) && !ENDS.is_match(&UNDERSTOOD.replace_all(text, ""))
+}
+
+pub fn is_staying(text: &str) -> bool {
+    // "Were" is often how "we're" is written down, but not after another "we".
+    STAYING.find_iter(text).any(|m| !LATER.is_match(&text[..m.start()]) && !text[..m.start()].trim_end().to_lowercase().ends_with("we"))
+}
+pub fn is_head_count(text: &str) -> bool {
+    HEAD_COUNT.is_match(text)
+}
+pub fn is_leaving(text: &str) -> bool {
+    LEAVING.find_iter(text).any(|m| !LATER.is_match(&text[..m.start()]) && !ASKED.is_match(&text[..m.start()]))
+}
+
 pub fn incident(text: &str) -> Option<IncidentStatus> {
     let live = |m: regex::Match| !NOT_YET.is_match(&text[..m.start()]);
     if OVER.find_iter(text).any(|m| live(m) && is_for_all(text, m.start(), m.end())) {
         Some(IncidentStatus::Closed)
-    } else if CONTROLLED.find(text).is_some_and(live) {
+    } else if CONTROLLED.find_iter(text).any(|m| {
+        let is_question = text[m.end()..].find(['.', '!', '?']).is_some_and(|i| text.as_bytes()[m.end() + i] == b'?');
+        live(m) && !is_question && !ASKED.is_match(&text[..m.start()])
+    }) {
         Some(IncidentStatus::UnderControl)
     } else {
         None
@@ -221,6 +262,39 @@ mod tests {
     }
 
     #[test]
+    fn counting_heads_and_leaving() {
+        for said in ["Engine 74 has par.", "We have par complete, 1148.", "Can you set up accountability?"] {
+            assert!(is_head_count(said) && !is_leaving(said) && incident(said).is_none(), "{said}");
+        }
+        assert!(!is_head_count("Engine 74, partial collapse, Park Street side"));
+        for (said, want) in [("Engine 74 is back in service.", true), ("False alarm, we're clear.", true), ("Until we are in service", false), ("We are not in service yet", false), ("Let me know if you are clear of the scene", false), ("Engine 74, pull a second line.", false)] {
+            assert_eq!(is_leaving(said), want, "{said}");
+        }
+    }
+
+    #[test]
+    fn clear_may_mean_understood() {
+        for (said, understood, only) in [
+            ("Charles 34, that's clear, eyes on the vehicle.", true, true), ("That is clear, 7101 mental health.", true, true), ("And that's cleared, reference 12 at 219.", true, true),
+            ("That is clear. 56 is clear.", false, true), ("34, I'm clear, out at the house.", false, true),
+            ("That is clear, Engine 74 is back in service.", false, false), ("Clear, no wreckers needed.", false, false), ("That's clear, no more wreckers.", false, false), ("You can clear, false.", false, false),
+            ("Engine 74, you can clear the scene.", false, false), ("56 and 57 are both clear.", false, false), ("Both units are clear.", false, false), ("Engine 74 on scene.", false, false),
+        ] {
+            assert_eq!((is_understood(said), only_says_clear(said)), (understood, only), "{said}");
+        }
+    }
+
+    #[test]
+    fn who_stays() {
+        for (said, want) in [
+            ("Two vehicles, minor damage. We will be out investigating. You can cancel the squad.", true), ("We'll be remaining on scene.", true), ("I'm still on scene.", true), ("Were going to be out investigating.", true),
+            ("No hazard found, engine 74 is back in service.", false), ("We were investigating, nothing found.", false), ("Until we are on scene, keep them coming.", false),
+        ] {
+            assert_eq!(is_staying(said), want, "{said}");
+        }
+    }
+
+    #[test]
     fn how_the_incident_goes() {
         assert_eq!(incident("fire is under control"), Some(IncidentStatus::UnderControl));
         assert_eq!(incident("fire is not under control"), None);
@@ -234,6 +308,10 @@ mod tests {
         // The police may still come, so it isn't closed.
         for said in ["It's a dispute. There's no EMS needed.", "There is no EMS needed", "No medics are needed here"] {
             assert_eq!(incident(said), Some(IncidentStatus::UnderControl), "{said}");
+        }
+        // Water on it is a start, and asking isn't telling.
+        for said in ["Command to Charlie, do we have any water on the fire yet? We have one line on the fire.", "We have water on the fire.", "Do we have the fire knocked down", "Let me know if it's under control", "Is the fire out?"] {
+            assert_eq!(incident(said), None, "{said}");
         }
         for said in ["Is there EMS needed?", "Is there no EMS needed?", "No EMS on scene yet", "EMS needed at the front door"] {
             assert_eq!(incident(said), None, "{said}");

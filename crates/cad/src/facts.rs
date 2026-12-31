@@ -5,7 +5,8 @@ use crate::place::Spot;
 use anyhow::Result;
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use sm_core::{Call, Extraction, Placement, Service, TalkgroupRole, UnitStatus, config};
+use sm_ai::rules;
+use sm_core::{Call, Extraction, IncidentStatus, Placement, Service, TalkgroupRole, UnitStatus, config};
 use std::sync::LazyLock;
 
 const HOUR: i64 = 3_600_000;
@@ -38,6 +39,8 @@ static LET_GO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)([^.?!]*?\b\d
 static ASKS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:are you|if|when|once|advise|let (?:me|us) know|can you)\b").expect("regex"));
 /// "All other units can return in service", "everybody else can pack up": those not named are done.
 static REST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:all|any)(?: of)?(?: the)? (?:other|remaining) (?:units?|companies|crews?|apparatus)|every(?:one|body) else|the (?:rest|remainder) of (?:the |your )?(?:units|companies|crews|box|assignment))(?:'s| is| are)? ?(?:can|may)? ?(?:now |all |be |go |get )*(?:return(?:ed|ing)?|clear(?:ed)?|cancel(?:led|ed)?|pack(?:ing)? up|go(?:ing)? home|(?:back )?in(?:to)? service|back in service|available)\b").expect("regex"));
+/// "Send me the burglary on Oak Road", "Central still holding a fraud on Elm Street": a call the dispatcher has already.
+static ASKS_FOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:send|give|re-?route|route|start|add|attach|assign) me (?:(?:to|on|for|with) )*(?:the|that|this|your|one of (?:the|those|your))\b|\bstill (?:holding|looking at|waiting (?:on|for))\b").expect("regex"));
 static BARE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d{2,4}\b").expect("regex"));
 static GOING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:en ?route|responding|headed|heading|on (?:my|our) way|going to|coming from)\b").expect("regex"));
 
@@ -67,6 +70,15 @@ pub struct Facts {
     pub speaker: Option<i64>,
     /// Whoever isn't named in this call is done.
     pub rest_done: bool,
+    /// How it stands by the very words that were said, whatever an AI made of them.
+    pub outcome: Option<IncidentStatus>,
+    pub head_count: bool,
+    pub leaving: bool,
+    pub staying: bool,
+    /// "Clear" is the only word for it being over.
+    pub only_clear: bool,
+    /// The speaker wants a call that is known already.
+    pub asks_for: bool,
     /// The speaker told us where it is.
     pub own_place: bool,
     pub gps: Vec<(i64, f64, f64)>,
@@ -167,9 +179,9 @@ pub fn gather(tx: &Transaction, call: &Call, ex: &Extraction, cfg: &config::Conf
         !is_question && !ASKS.is_match(&before[from..])
     });
     Ok(Facts {
-        rest_done,
+        rest_done, outcome: rules::outcome(&call.transcript), head_count: rules::is_head_count(&call.transcript), leaving: rules::is_leaving(&call.transcript), staying: rules::is_staying(&call.transcript), only_clear: rules::only_says_clear(&call.transcript),
         call: call.id, system: call.system_id, tgid: call.tgid, at: call.started_at, role, service: ex.service.unwrap_or(call.service), units, radios, by_dispatcher,
-        spot: Spot::new(said, pinned.as_ref()).suggest(call.placement.as_ref().filter(|_| pinned.is_none())), own_place: speaker.is_some() && !moving && !ex.is_new_dispatch && OWN_PLACE.is_match(&call.transcript), pinned, placement: call.placement.clone(), speaker, gps, given: ex.channel.as_deref().map(|c| channel(tx, call, c)).transpose()?.flatten(),
+        spot: Spot::new(said, pinned.as_ref()).suggest(call.placement.as_ref().filter(|_| pinned.is_none())), asks_for: ASKS_FOR.is_match(&call.transcript), own_place: speaker.is_some() && !moving && !ex.is_new_dispatch && OWN_PLACE.is_match(&call.transcript), pinned, placement: call.placement.clone(), speaker, gps, given: ex.channel.as_deref().map(|c| channel(tx, call, c)).transpose()?.flatten(),
     })
 }
 

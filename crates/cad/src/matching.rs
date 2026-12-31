@@ -1,5 +1,6 @@
 //! Which incident a call belongs to. Evidence is added up in points; only close calls go to the judge.
 
+use crate::board::is_working;
 use crate::facts::Facts;
 use crate::place::{Match, Spot};
 use anyhow::Result;
@@ -18,6 +19,10 @@ const RADIO_LOST: i64 = 20 * MINUTE;
 const RADIO_SURE: i64 = 10 * MINUTE;
 /// The same kind of thing on the same channel is read out again within this time.
 const REREAD: i64 = 15 * MINUTE;
+/// An officer asks for a call that has been waiting no longer than this.
+const WAITING: i64 = 60 * MINUTE;
+/// A call is offered with no more than the part of town, and its address read to whoever takes it, within this time.
+const OFFERED: i64 = 3 * MINUTE;
 /// The crew's own channel repeats a dispatch within this.
 const READ_BACK: i64 = 5 * MINUTE;
 /// Different kinds at one address this close together are usually one event.
@@ -28,6 +33,8 @@ const SAME_NUMBER: i64 = 10 * MINUTE;
 const REOPEN: i64 = 45 * MINUTE;
 /// Its crew, still at work, brings it back within this time.
 const SPEAKS_UP: i64 = 30 * MINUTE;
+/// One called over on the radio comes back only this soon: whoever speaks later is on something else.
+const CALLED_OVER: i64 = 10 * MINUTE;
 /// And its units may still say "clear" this long after.
 const LATE_CLEAR: i64 = 120 * MINUTE;
 /// The same address with other units after this long without a word is as likely a new call.
@@ -196,6 +203,9 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
             // Read again without the address, or with one that wasn't understood.
             Match::Unknown if same_kind && shared && quiet < REREAD => return Ok(Verdict::One(i.id)),
             Match::Unknown if same_kind && quiet < REREAD && f.spot.is_empty() && o.memory.sent_on == (f.system, f.tgid) => maybe.push(i.id),
+            // "Send me the suspicious person on MK": very likely the one that waits, whatever was heard of the street.
+            Match::Unknown | Match::Near if f.asks_for && same_kind && f.at - i.opened_at < WAITING && o.memory.sent_on == (f.system, f.tgid) => maybe.push(i.id),
+            Match::Unknown | Match::Different if akin && f.at - i.opened_at < OFFERED && o.memory.sent_on == (f.system, f.tgid) && o.memory.spot.is_area() && f.spot.number.is_some() => maybe.push(i.id),
             // A shop by its name, then the same name as if it were a street.
             Match::Unknown if akin && f.at - i.opened_at < SAME_NUMBER && o.memory.sent_on == (f.system, f.tgid) && f.spot.same_name(&o.memory.spot) => maybe.push(i.id),
             _ => {}
@@ -208,7 +218,10 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
         return Ok(Verdict::Unclear(maybe, Box::new(otherwise)));
     }
     let closed = load(c, "WHERE i.closed_at>?1 AND i.close_reason='quiet' ORDER BY i.closed_at DESC LIMIT 100", &[&(f.at - REOPEN)])?;
-    if let Some(o) = closed.iter().find(|o| o.incident.category == kind && (o.incident.closed_at.is_some_and(|c| f.at - c < GONE_COLD) || o.incident.units.iter().any(|u| f.units.iter().any(|m| m.unit == u.unit_id))) && f.spot.compare(&o.memory.spot) == Match::Same) {
+    // Calls nobody has taken yet are read out again now and then, long after they went quiet.
+    let waits = |o: &Open| o.incident.units.is_empty();
+    let again = |o: &Open| f.spot.compare(&o.memory.spot) == Match::Same || waits(o) && ex.incident_type.as_ref() == Some(&o.incident.incident_type) && f.spot.misheard(&o.memory.spot);
+    if let Some(o) = closed.iter().find(|o| o.incident.category == kind && (waits(o) || o.incident.closed_at.is_some_and(|c| f.at - c < GONE_COLD) || o.incident.units.iter().any(|u| f.units.iter().any(|m| m.unit == u.unit_id))) && again(o)) {
         return Ok(Verdict::Again(o.incident.id));
     }
     Ok(otherwise)
@@ -270,6 +283,13 @@ fn score(open: &[Open], o: &Open, f: &Facts, ex: &Extraction, leaving: bool, sha
     // The first words after a dispatch are nearly always the answer to it; a unit busy elsewhere outweighs this.
     // It doesn't come with an address of its own.
     let another = !f.spot.streets.is_empty() && !matches!(place, Match::Same | Match::Near) && !f.spot.misheard(&o.memory.spot);
+    // "That is clear, domestic, 405 at 1344" names its kind: not the information call read out since.
+    let says = |x: &Open| ex.category.as_deref().is_some_and(|c| c != "other" && c == x.incident.category) && x.memory.sent_on == here && (0..SAME_NUMBER).contains(&(f.at - x.memory.sent_at));
+    let another = another || !says(o) && (o.incident.category == "other" || !related(&o.incident.category, ex.category.as_deref().unwrap_or(&o.incident.category))) && open.iter().any(says);
+    let just_sent = |x: &Open| x.memory.sent_on == here && (0..ACK).contains(&(f.at - x.memory.sent_at));
+    if says(o) && !just_sent(o) && open.iter().any(|x| just_sent(x) && !says(x)) && open.iter().filter(|x| says(x)).count() == 1 {
+        s += 1.5;
+    }
     if !another && o.memory.sent_on == here && (0..ACK).contains(&(f.at - o.memory.sent_at)) && ex.is_incident_related {
         s += 1.5;
     }
@@ -302,6 +322,34 @@ pub fn speaks_up(c: &Connection, f: &Facts, ex: &Extraction) -> Result<Option<i6
         }
     }
     Ok(None)
+}
+
+/// An incident somebody called over on the radio, though it goes on: a crew that was still on it is at the scene, or, for a
+/// fire, others arrive or report from the burning building on the channel it had to itself.
+pub fn still_going(c: &Connection, f: &Facts, ex: &Extraction) -> Result<Option<i64>> {
+    if ex.is_new_dispatch || ex.incident_status.is_some() || f.leaving {
+        return Ok(None);
+    }
+    let closed = load(c, "WHERE i.closed_at<?1 AND i.closed_at>?2 AND i.close_reason='radio' AND i.merged_into IS NULL ORDER BY i.closed_at DESC", &[&f.at, &(f.at - CALLED_OVER)])?;
+    let there: Vec<i64> = f.units.iter().filter(|u| u.status == Some(UnitStatus::OnScene)).map(|u| u.unit).collect();
+    let fits = |o: &&Open| f.spot.compare(&o.memory.spot) != Match::Different;
+    for unit in &there {
+        let last: Option<i64> = c.query_row("SELECT incident_id FROM incident_units WHERE unit_id=?1 ORDER BY dispatched_at DESC,incident_id DESC LIMIT 1", [unit], |r| r.get(0)).optional()?;
+        // One that had said it was clear before is on something else by now.
+        if let Some(o) = closed.iter().filter(fits).find(|o| Some(o.incident.id) == last && o.incident.units.iter().any(|u| u.unit_id == *unit && u.cleared_at == o.incident.closed_at && is_working(u.status))) {
+            return Ok(Some(o.incident.id));
+        }
+    }
+    let busy = ex.milestones.iter().any(|m| ["Smoke showing", "Fire showing", "Water on the fire"].contains(&m.as_str()));
+    if there.is_empty() && !busy || matches!(f.role, TalkgroupRole::Dispatch | TalkgroupRole::Hospital) || everybodys(c, f)? {
+        return Ok(None);
+    }
+    let here = |m: &Memory| m.channels.iter().any(|x| (x.0, x.1) == (f.system, f.tgid) && f.at - x.2 < ITS_CHANNEL);
+    if open(c)?.iter().any(|o| here(&o.memory)) {
+        return Ok(None);
+    }
+    let mut own = closed.iter().filter(|o| here(&o.memory));
+    Ok(match (own.next(), own.next()) { (Some(o), None) if o.incident.category == "fire" && fits(&o) => Some(o.incident.id), _ => None })
 }
 
 /// A quietly closed incident this unit was on lately: its "clear" still belongs there.

@@ -3,7 +3,7 @@ mod common;
 
 use common::*;
 use sm_cad::{CrewEdit, IncidentEdit, Judge};
-use sm_core::{Call, Event, Extraction, GeoMethod, IncidentStatus, LocationMention, Placement, Priority, UnitStatus, db};
+use sm_core::{Call, Event, Extraction, GeoMethod, IncidentStatus, LocationMention, Placement, Priority, UnitMention, UnitStatus, db};
 use std::sync::{Arc, Mutex};
 
 const FIRE: &str = "Box alarm, house fire, 8630 Fenton Street. Engine 74, Truck 12, Medic 25, Battalion Chief 704.";
@@ -198,6 +198,33 @@ async fn only_the_dispatcher_raises_priority() {
     assert_eq!(r.say(230, DISPATCH, CONSOLE, "Medic 19, respond to 51 University Boulevard, cardiac arrest, CPR in progress.").await, Some(id));
     let i = r.incident(id);
     assert_eq!((i.priority, i.incident_type.as_str()), (Priority::P1, "Cardiac arrest"));
+}
+
+#[tokio::test]
+async fn cpr_is_urgent_whoever_reports_it() {
+    for (sent, said, want) in [
+        ("Ambulance 19, sick person, 51 University Boulevard.", "Ambulance 19, CPR in progress.", ("Cardiac arrest", Priority::P1)),
+        ("Ambulance 19, sick person, 51 University Boulevard.", "Ambulance 19, is CPR in progress?", ("Sick or injured person", Priority::P3)),
+        ("Ambulance 19, vehicle collision, 51 University Boulevard.", "Ambulance 19, we started CPR.", ("Crash", Priority::P1)),
+    ] {
+        let r = Radio::new(None);
+        let id = r.say(0, DISPATCH, CONSOLE, sent).await.unwrap();
+        assert_eq!(r.say(200, DISPATCH, 119, said).await, Some(id));
+        let i = r.incident(id);
+        assert_eq!((i.incident_type.as_str(), i.priority), want, "{said}");
+    }
+    // Nobody named on a minor accident: it may be about the call next to it.
+    let r = Radio::new(None);
+    let id = r.say(0, POLICE, CONSOLE, "Charles 45, vehicle collision, 51 University Boulevard.").await.unwrap();
+    r.say(20, POLICE, 700, "Charles 45 en route.").await;
+    assert_eq!(r.say(200, POLICE, 700, "FD starting the CPR.").await, Some(id));
+    assert_eq!((r.incident(id).incident_type.as_str(), r.incident(id).priority, r.incident(id).progress.len()), ("Crash", Priority::P3, 0));
+    // What a person set stays.
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Ambulance 19, sick person, 51 University Boulevard.").await.unwrap();
+    r.cad.edit(id, IncidentEdit { priority: Some(Priority::P2), incident_type: Some("Drill".into()), ..Default::default() }, "sam").await.unwrap();
+    r.say(200, DISPATCH, 119, "Ambulance 19, CPR in progress.").await;
+    assert_eq!((r.incident(id).incident_type.as_str(), r.incident(id).priority), ("Drill", Priority::P2));
 }
 
 #[tokio::test]
@@ -413,6 +440,88 @@ async fn a_hold_up_alarm_and_the_robbery_it_turned_into() {
     r.say_read(0, POLICE, 0, "Fire alarm at the Tommy Hill sugar store.", read("Fire alarm", "alarm", "290", Some("Tommy Hill sugar store"))).await.unwrap();
     r.say_read(50, POLICE, 0, "Audible holdup, Tommy Hill.", robbery()).await.unwrap();
     assert!(j.0.lock().unwrap().is_empty() && r.open().len() == 2);
+}
+
+#[tokio::test]
+async fn an_officer_asks_for_a_call_that_waits() {
+    let read = |street: &str, number: Option<&str>, kind: &str, category: &str| Extraction {
+        is_incident_related: true, is_new_dispatch: true, incident_type: Some(kind.into()), category: Some(category.into()), priority: Some(Priority::P3),
+        locations: vec![LocationMention { text: street.into(), street: Some(street.into()), house_number: number.map(Into::into), ..Default::default() }], ..Default::default()
+    };
+    let suspicious = |street: &str, number: Option<&str>| read(street, number, "Suspicious person or vehicle", "suspicious");
+    for (said, ex, tgid, later, asked) in [
+        ("Send me the suspicious person on MKS, are you on it?", suspicious("MKS", None), POLICE, 200, true),
+        ("Central still holding a suspicious person on MKS.", suspicious("MKS", None), POLICE, 200, true),
+        ("Suspicious person on MKS.", suspicious("MKS", None), POLICE, 200, false), ("Send me the suspicious person on MKS.", suspicious("MKS", None), DISPATCH, 200, false),
+        ("Send me the suspicious person on MKS.", suspicious("MKS", None), POLICE, 61 * 60, false), ("Send me the burglary on MKS.", read("MKS", None, "Burglary", "theft"), POLICE, 200, false),
+        ("Send me the suspicious person at 200 Oak Street.", suspicious("Oak Street", Some("200")), POLICE, 200, false),
+    ] {
+        for (answer, joins) in [(Some(0), asked), (None, false)] {
+            let j = Arc::new(Fixed(Mutex::default(), answer));
+            let r = Radio::new(Some(j.clone()));
+            let id = r.say_read(0, POLICE, 0, "Suspicious person, 1200 MK Sample Boulevard.", suspicious("MK Sample Boulevard", Some("1200"))).await.unwrap();
+            let got = r.say_read(later, tgid, 0, said, ex.clone()).await;
+            assert_eq!((j.0.lock().unwrap().len(), got == Some(id)), (usize::from(asked), joins), "{said} {later} s later, {answer:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_call_offered_by_the_part_of_town() {
+    let read = |place: Option<&str>, address: Option<(&str, &str)>, kind: &str, category: &str| Extraction {
+        is_incident_related: true, is_new_dispatch: true, incident_type: Some(kind.into()), category: Some(category.into()), priority: Some(Priority::P3),
+        locations: vec![LocationMention { text: "there".into(), place: place.map(Into::into), house_number: address.map(|a| a.0.into()), street: address.map(|a| a.1.into()), ..Default::default() }], ..Default::default()
+    };
+    let there = || read(None, Some(("1200", "Sample Tooth Drive")), "Disturbance", "disturbance");
+    for (first, second, later, asked) in [
+        (read(Some("Eastside Sampleton"), None, "Disturbance", "disturbance"), there(), 47, true), (read(Some("Eastside Sampleton"), None, "Disturbance", "disturbance"), there(), 200, false),
+        (read(Some("Sampleton"), None, "Disturbance", "disturbance"), read(None, Some(("1300", "Sampleton Crossing Boulevard")), "Person with a weapon", "weapon"), 30, true),
+        (read(Some("Eastside Sampleton"), None, "Crash", "crash"), there(), 47, false), (read(None, Some(("900", "Oak Street")), "Disturbance", "disturbance"), there(), 47, false),
+    ] {
+        for (answer, joins) in [(Some(0), asked), (None, false)] {
+            let j = Arc::new(Fixed(Mutex::default(), answer));
+            let r = Radio::new(Some(j.clone()));
+            let id = r.say_read(0, POLICE, 0, "Eastside Sampleton family disturbance.", first.clone()).await.unwrap();
+            let got = r.say_read(later, POLICE, 0, "Have you en route to this family disturbance, 1200 Sample Tooth Drive.", second.clone()).await;
+            assert_eq!((j.0.lock().unwrap().len(), got == Some(id)), (usize::from(asked), joins), "{first:?} {later} s later, {answer:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_names_its_kind_goes_there() {
+    let read = |new: bool, place: &str, kind: &str, category: &str| Extraction {
+        is_incident_related: true, is_new_dispatch: new, incident_type: Some(kind.into()), category: Some(category.into()),
+        locations: if place.is_empty() { vec![] } else { vec![LocationMention { text: place.into(), place: Some(place.into()), ..Default::default() }] }, ..Default::default()
+    };
+    let r = Radio::new(None);
+    let domestic = r.say_read(0, POLICE, 0, "Central Samplelock, domestic.", read(true, "Samplelock", "Domestic", "violence")).await.unwrap();
+    let service = r.say_read(57, POLICE, 0, "Central Otherlock, information call.", read(true, "Otherlock", "Service call", "other")).await.unwrap();
+    assert_ne!(domestic, service);
+    assert_eq!(r.say_read(70, POLICE, 0, "Go ahead with that.", read(false, "", "Service call", "other")).await, Some(service), "right after, it is about the last one");
+    assert_eq!(r.say_read(99, POLICE, 0, "That is clear, domestic, 405 at 1344.", read(false, "", "Domestic", "violence")).await, Some(domestic));
+}
+
+#[tokio::test]
+async fn a_call_nobody_took_is_read_out_again() {
+    let read = |number: &str, street: &str, kind: &str| Extraction {
+        is_incident_related: true, is_new_dispatch: true, incident_type: Some(kind.into()), category: Some("theft".into()), priority: Some(Priority::P3),
+        locations: vec![LocationMention { text: street.into(), house_number: Some(number.into()), street: Some(street.into()), ..Default::default() }], ..Default::default()
+    };
+    for (later, second, unit, same) in [
+        (60, read("1201", "Maplewood Drive", "Forgery"), false, true), (60, read("1201", "Mapleville Drive", "Forgery"), false, true), (60, read("1201", "Mapleville Drive", "Burglary"), false, false),
+        (60, read("1203", "Mapleville Drive", "Forgery"), false, false), (60, read("1201", "Maplewood Drive", "Forgery"), true, false), (90, read("1201", "Maplewood Drive", "Forgery"), false, false),
+    ] {
+        let r = Radio::new(None);
+        let id = r.say_read(0, POLICE, 0, "Forgery, 1201 Maplewood Drive.", read("1201", "Maplewood Drive", "Forgery")).await.unwrap();
+        if unit {
+            r.cad.crew(id, CrewEdit { name: Some("Charles 45".into()), status: Some(UnitStatus::EnRoute), ..Default::default() }, "sam").await.unwrap();
+        }
+        r.wait_until(40 * 60).await;
+        assert_eq!(r.incident(id).close_reason.as_deref(), Some("quiet"));
+        let got = r.say_read(later * 60, POLICE, 0, "Forgery, once more.", second.clone()).await;
+        assert_eq!(got == Some(id), same, "{second:?} after {later} min");
+    }
 }
 
 #[tokio::test]
@@ -954,4 +1063,127 @@ async fn an_ai_that_fails_changes_nothing() {
     r.say(20, DISPATCH, 105, "Engine 5 responding.").await;
     for s in [950, 970] { r.cad.help(r.t0 + s * 1000).await.unwrap(); }
     assert_eq!((j.times("over"), r.incident(id).closed_at), (2, None), "asked again once it may answer");
+}
+
+#[tokio::test]
+async fn a_head_count_is_not_the_end_of_a_fire() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    let ai = |text: &str, says: IncidentStatus| Extraction { incident_status: Some(says), is_incident_related: true, ..sm_ai::rules::extract(&sm_ai::ExtractRequest { transcript: text.into(), service: sm_core::Service::Fire, role: sm_core::TalkgroupRole::Tactical, ..Default::default() }) };
+    r.say(240, TAC, 101, "Engine 74 on scene, smoke showing.").await;
+    // An AI may take these for the end. The words don't say so.
+    for (at, radio, said, says) in [(300, 101, "Engine 74 to command, we have one line on the fire.", IncidentStatus::UnderControl), (400, 101, "Engine 74 has par. Par complete, 1148.", IncidentStatus::Closed), (420, 112, "Truck 12 is back in service.", IncidentStatus::Closed), (440, 101, "Engine 74, primary is complete.", IncidentStatus::Closed)] {
+        assert_eq!(r.say_read(at, TAC, radio, said, ai(said, says)).await, Some(id), "{said}");
+        assert_eq!((r.incident(id).closed_at, r.incident(id).status), (None, IncidentStatus::OnScene), "{said}");
+    }
+    let said = "Engine 74, the fire is under control.";
+    r.say_read(500, TAC, 101, said, ai(said, IncidentStatus::UnderControl)).await;
+    assert_eq!(r.incident(id).status, IncidentStatus::UnderControl);
+    let said = "Command terminated, all units can clear.";
+    r.say_read(600, TAC, 101, said, ai(said, IncidentStatus::Closed)).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
+}
+
+#[tokio::test]
+async fn a_fire_called_over_too_soon_comes_back() {
+    let over = "Command terminated, all units can clear.";
+    // Somebody new arrives on its channel.
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(240, TAC, 101, "Engine 74 on scene, smoke showing.").await;
+    r.say(500, TAC, 112, "Truck 12 is back in service.").await;
+    r.say(600, TAC, 101, over).await;
+    assert!(r.incident(id).closed_at.is_some());
+    assert_eq!(r.say(680, TAC, 178, "Engine 78 is on scene, ready for assignment.").await, Some(id));
+    let i = r.incident(id);
+    assert_eq!((i.closed_at, i.status, r.unit("E74").incident_id, r.unit("E78").incident_id), (None, IncidentStatus::OnScene, Some(id), Some(id)));
+    assert_eq!(r.unit("T12").incident_id, None, "it had left before");
+    // Leaving doesn't bring it back, nor does an arrival long after.
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(240, TAC, 101, "Engine 74 on scene, smoke showing.").await;
+    r.say(600, TAC, 101, over).await;
+    r.say(660, TAC, 101, "Engine 74 is in service.").await;
+    assert!(r.incident(id).closed_at.is_some());
+    r.say(1300, TAC, 178, "Engine 78 is on scene.").await;
+    assert!(r.incident(id).closed_at.is_some());
+    // A crew that is on its next call by then stays there.
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(240, TAC, 101, "Engine 74 on scene.").await;
+    r.say(600, TAC, 101, over).await;
+    let next = r.say(660, DISPATCH, CONSOLE, "Engine 74, chest pain, 7101 Democracy Boulevard.").await.unwrap();
+    assert_eq!(r.say(800, DISPATCH, 101, "Engine 74 on scene.").await, Some(next));
+    assert!(r.incident(id).closed_at.is_some());
+}
+
+#[tokio::test]
+async fn crews_at_a_fire_may_be_quiet_for_a_while() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, FIRE).await.unwrap();
+    r.say(240, TAC, 101, "Engine 74 on scene, smoke showing.").await;
+    r.say(260, TAC, 112, "Truck 12 on scene.").await;
+    r.say(280, TAC, 104, "Battalion Chief 704 on scene.").await;
+    r.say(300, TAC, 131, "Medic 25 is in service.").await;
+    r.say(600, TAC, 112, "Truck 12 is back in service.").await;
+    r.wait_until(600 + 15 * 60).await;
+    assert_eq!(r.incident(id).closed_at, None, "two are still inside");
+    // With one left it goes as before.
+    r.say(1600, TAC, 104, "Battalion Chief 704 is in service.").await;
+    r.wait_until(1600 + 11 * 60).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("quiet"));
+}
+
+#[tokio::test]
+async fn letting_one_crew_go_does_not_end_it_for_who_stays() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Engine 19, Medic 31, personal injury collision, Georgia Avenue and Colesville Road.").await.unwrap();
+    let over = || Extraction { incident_status: Some(IncidentStatus::Closed), is_incident_related: true, by: "ai".into(), ..Default::default() };
+    r.say_read(120, DISPATCH, 119, "Two vehicles, minor damage. We will be out investigating. You can cancel the medic and put them back in service.", over()).await;
+    assert_eq!(r.incident(id).closed_at, None);
+    r.say(130, DISPATCH, 119, "Engine 19 on scene.").await;
+    assert_eq!(r.say_read(400, DISPATCH, 119, "Engine 19, no more help needed, you can close this one out.", over()).await, Some(id));
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
+}
+
+#[tokio::test]
+async fn that_is_clear_does_not_end_anything() {
+    let r = Radio::new(None);
+    let id = r.say(0, POLICE, CONSOLE, "Charles 45, respond to 51 University Boulevard for a disturbance.").await.unwrap();
+    r.say(20, POLICE, 700, "Charles 45 en route.").await;
+    // An AI takes the answer for the end, of the incident and of the unit's part in it.
+    let done = |unit: &str| Extraction { incident_status: Some(IncidentStatus::Closed), units: vec![UnitMention { name: unit.into(), status: Some(UnitStatus::Available) }], is_incident_related: true, by: "ai".into(), ..Default::default() };
+    assert_eq!(r.say_read(60, POLICE, 700, "Charles 45, that's clear, eyes on the vehicle.", done("Charles 45")).await, Some(id));
+    r.wait_until(60 + 5 * 60).await;
+    assert_eq!((r.incident(id).closed_at, r.unit("C-45").status), (None, UnitStatus::EnRoute));
+    // Its own "clear" is about the unit, and with nobody left it closes by itself.
+    r.say_read(400, POLICE, 700, "Charles 45, I'm clear.", done("Charles 45")).await;
+    assert_eq!(r.incident(id).closed_at, None);
+    r.wait_until(400 + 4 * 60).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
+    // Said in so many words, it is over at once.
+    let id = r.say(1000, POLICE, CONSOLE, "Charles 45, vehicle collision, 51 University Boulevard.").await.unwrap();
+    r.say_read(1100, POLICE, 700, "Charles 45, that's clear, no wreckers needed.", done("Charles 45")).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
+}
+
+#[tokio::test]
+async fn a_crew_that_takes_over_keeps_it_open() {
+    for relieved in [true, false] {
+        let r = Radio::new(None);
+        let id = r.say(0, DISPATCH, CONSOLE, if relieved { "Engine 19, 12401 Georgia Avenue, injured person from a fall." } else { "Engine 19, Truck 12, 12401 Georgia Avenue, injured person from a fall." }).await.unwrap();
+        if relieved {
+            r.say(100, DISPATCH, CONSOLE, "Engine 19 is back in service, Truck 12 is en route.").await;
+        } else {
+            r.say(100, DISPATCH, 112, "Truck 12 is en route.").await;
+            r.say(110, DISPATCH, 119, "Engine 19 is back in service.").await;
+        }
+        r.wait_until(110 + 11 * 60).await;
+        assert_eq!(r.incident(id).closed_at.is_none(), relieved);
+        if relieved {
+            r.say(1200, DISPATCH, 112, "Truck 12 is back in service.").await;
+            r.wait_until(1200 + 4 * 60).await;
+            assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
+        }
+    }
 }

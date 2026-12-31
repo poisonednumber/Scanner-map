@@ -154,6 +154,12 @@ impl Spot {
         of(self, o) || of(o, self)
     }
 
+    /// "Eastside Sampleton, family disturbance": a beat or a part of town, until somebody takes the call and gets the address.
+    /// The map may have put a pin on something of that name, which says little.
+    pub fn is_area(&self) -> bool {
+        self.number.is_none() && !self.is_empty() && (self.point.is_none() || self.streets.len() + usize::from(self.place.is_some()) == 1)
+    }
+
     /// One building, whatever flat was heard.
     pub fn same_building(&self, o: &Self) -> bool {
         let whole = |s: &Self| Self { apartment: None, ..s.clone() };

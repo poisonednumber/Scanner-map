@@ -26,6 +26,7 @@ const ROADS: &[(i64, &str, f64, f64, &[i64])] = &[
     (12, "Hazelbern Dr", 39.180, -77.050, &[1100]),
     (14, "Quarrystone Cir", 39.220, -77.020, &[]),
     (15, "Orchardgate Dr", 39.151, -77.150, &[]),
+    (24, "FM 1960", 39.350, -77.300, &[2100, 2300]),
     (16, "Harborside Head Hwy", 39.260, -77.200, &[7332]),
     (22, "Lanternhouse Road", 39.350, -77.100, &[19310]),
     (23, "Lantern House Rd", 39.3525, -77.100, &[19310]),
@@ -46,6 +47,9 @@ fn town() -> (tempfile::TempDir, Geo) {
                 c.execute("INSERT INTO points(road_id,num,lat,lon,fips) VALUES(?1,?2,?3,?4,'00001')", (id, n, lat, lon + 0.0002 * i as f64))?;
             }
         }
+        // The same number again, on the other side of town.
+        c.execute("INSERT INTO lines(road_id,fips,geom) VALUES(24,'00001',?1)", [blob(&[(39.350, -77.101), (39.350, -77.099)])])?;
+        c.execute("INSERT INTO points(road_id,num,lat,lon,fips) VALUES(24,2100,39.350,-77.100,'00001'),(24,2300,39.350,-77.100,'00001'),(24,2300,39.350,-77.325,'00001')", [])?;
         for (road, side, a, b) in RANGES {
             c.execute("INSERT INTO ranges(road_id,fips,side,a,b,geom) SELECT road_id,fips,?2,?3,?4,geom FROM lines WHERE road_id=?1", (road, side, a, b))?;
         }
@@ -77,6 +81,18 @@ async fn ask(geo: &Geo, number: &str, street: &str, cross: Option<&str>, beat: V
 }
 fn pin(p: Option<Placement>) -> Option<String> {
     p.filter(|p| p.confidence >= MIN).map(|p| p.label)
+}
+
+#[tokio::test]
+async fn the_side_that_was_said_tells_two_numbers_apart() {
+    let (_d, geo) = town();
+    for (street, lon) in [("FM 1960 Road West", Some(-77.3)), ("west fm 1960", Some(-77.3)), ("fm 1960 east", Some(-77.1)), ("1960 road east", Some(-77.1)), ("FM 1960", None)] {
+        let got = ask(&geo, "2100", street, None, vec![]).await.filter(|p| p.confidence >= MIN);
+        assert_eq!(got.map(|p| (p.lon * 10.0).round() / 10.0), lon, "{street}");
+    }
+    // Two of them in the west, two kilometres apart.
+    assert_eq!(pin(ask(&geo, "2300", "FM 1960 Road West", None, vec![]).await), None);
+    assert!(pin(ask(&geo, "2300", "FM 1960 Road East", None, vec![]).await).is_some());
 }
 
 #[tokio::test]
