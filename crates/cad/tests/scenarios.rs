@@ -522,6 +522,13 @@ async fn a_call_nobody_took_is_read_out_again() {
         let got = r.say_read(later * 60, POLICE, 0, "Forgery, once more.", second.clone()).await;
         assert_eq!(got == Some(id), same, "{second:?} after {later} min");
     }
+    // Fire dispatchers name the crew they send. Where none was understood, the address may still have a second call later.
+    let r = Radio::new(None);
+    let fall = || Extraction { incident_type: Some("Fall".into()), category: Some("medical".into()), ..read("1201", "Maplewood Drive", "Fall") };
+    let id = r.say_read(0, DISPATCH, 0, "Fall, 1201 Maplewood Drive.", fall()).await.unwrap();
+    r.wait_until(40 * 60).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("quiet"));
+    assert_ne!(r.say_read(60 * 60, DISPATCH, 0, "Fall, 1201 Maplewood Drive.", fall()).await, Some(id));
 }
 
 #[tokio::test]

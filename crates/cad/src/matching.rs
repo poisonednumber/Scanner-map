@@ -6,7 +6,7 @@ use crate::place::{Match, Spot};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use sm_core::{Extraction, Incident, TalkgroupRole, UnitStatus};
+use sm_core::{Extraction, Incident, Service, TalkgroupRole, UnitStatus};
 
 const MINUTE: i64 = 60_000;
 /// "Engine 74 responding" this soon after a dispatch answers it.
@@ -219,7 +219,9 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
     }
     let closed = load(c, "WHERE i.closed_at>?1 AND i.close_reason='quiet' ORDER BY i.closed_at DESC LIMIT 100", &[&(f.at - REOPEN)])?;
     // Calls nobody has taken yet are read out again now and then, long after they went quiet.
-    let waits = |o: &Open| o.incident.units.is_empty();
+    // Not so on a fire or EMS channel: every dispatch there names a crew, and one without was only misheard.
+    let sends_crews = sm_core::db::talkgroup(c, f.system, f.tgid)?.is_some_and(|t| matches!(t.service, Service::Fire | Service::Ems));
+    let waits = |o: &Open| !sends_crews && o.incident.units.is_empty();
     let again = |o: &Open| f.spot.compare(&o.memory.spot) == Match::Same || waits(o) && ex.incident_type.as_ref() == Some(&o.incident.incident_type) && f.spot.misheard(&o.memory.spot);
     if let Some(o) = closed.iter().find(|o| o.incident.category == kind && (waits(o) || o.incident.closed_at.is_some_and(|c| f.at - c < GONE_COLD) || o.incident.units.iter().any(|u| f.units.iter().any(|m| m.unit == u.unit_id))) && again(o)) {
         return Ok(Verdict::Again(o.incident.id));
