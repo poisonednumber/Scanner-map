@@ -18,6 +18,7 @@ const TABLE: &[(&str, &str)] = &[
     ("Fire didn't spread", r"\b(?:no|negative) (?:extensions?|fire extension)\b"),
     ("Utilities shut off", r"(?:gas|power|electric(?:ity)?|utilities|water)(?: is| are| has been| have been|'s)? (?:shut off|turned off|secured|cut off)"),
     ("Trapped person freed", r"(?:patient|driver|occupant|victim|person|party)(?:'s| is| has been| was)? (?:now )?(?:extricated|freed|out of the vehicle)|extrication (?:is )?complete"),
+    (sm_core::CPR, r"\bcpr (?:is |was |has been )?(?:still |now )?(?:in progress|started|underway|being (?:done|performed|given))|(?:start(?:ed|ing)|doing|performing|beginning|began) (?:the |with )?(?:cpr|(?:chest )?compressions)\b"),
     ("Heartbeat is back", r"(?:we (?:have|got)|has|have|got|regained|with) (?:a )?(?:pulse(?:s)? back|rosc)\b"),
     ("Someone in custody", r"(?:one|two|three|\d|suspect|subject|male|female|him|her)(?:'s| is| are)? (?:\w+ )?(?:in custody|detained)"),
     ("Scene is safe", r"scene(?:'s| is)? (?:now )?(?:secure|safe)\b"),
@@ -32,12 +33,15 @@ static ALL: LazyLock<Vec<(Regex, &'static str, &'static str)>> = LazyLock::new(|
 /// Asking isn't reporting, and neither is planning.
 static ASKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:is|are|do (?:you|we)|did|any|have you|if|let (?:me|us) know|need(?:s)? (?:to|a)|working on|advise|get|for|who has)\b[^.!?,]*$").expect("regex"));
 
+/// "No sustained CPR in progress", "prepping to start CPR", "do you need somebody doing CPR". But "they are doing CPR" is no question.
+static NO_CPR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no|not|without|never|stop|stopped|before|to|if|unless)(?: \w+)?\s*$|(?:^|[.!?,]\s*)(?:is|are|do|does|did|can|any|who|need)\b[^.!?,]*$|\bneeds?\b[^.!?,]*$").expect("regex"));
+
 pub fn find(text: &str) -> Vec<String> {
-    let reported = |start: usize, end: usize| {
+    let reported = |name: &str, start: usize, end: usize| {
         let question = text[end..].find(['.', '!', '?']).is_some_and(|i| text.as_bytes()[end + i] == b'?');
-        !question && !NOT_YET.is_match(&text[..start]) && !ASKED.is_match(&text[..start])
+        !question && !NOT_YET.is_match(&text[..start]) && !if name == sm_core::CPR { &NO_CPR } else { &ASKED }.is_match(&text[..start])
     };
-    ALL.iter().filter(|(re, _, unless)| re.find_iter(text).any(|m| reported(m.start(), m.end()) && (unless.is_empty() || !text[m.end()..].starts_with(unless)))).map(|(_, name, _)| (*name).to_string()).collect()
+    ALL.iter().filter(|(re, name, unless)| re.find_iter(text).any(|m| reported(name, m.start(), m.end()) && (unless.is_empty() || !text[m.end()..].starts_with(unless)))).map(|(_, name, _)| (*name).to_string()).collect()
 }
 
 #[cfg(test)]
@@ -56,6 +60,9 @@ mod tests {
             ("We have one in custody, scene is secure.", vec!["Someone in custody", "Scene is safe"]),
             ("There's no EMS needed.", vec!["No medics needed"]),
             ("Medic 25, we have a pulse back.", vec!["Heartbeat is back"]),
+            ("Engine 21 cpr in progress", vec![sm_core::CPR]), ("FD starting the cpr", vec![sm_core::CPR]), ("We've started compressions, send a supervisor.", vec![sm_core::CPR]),
+            ("Is CPR in progress?", vec![]), ("CPR not in progress.", vec![]), ("No CPR in progress at this time.", vec![]), ("Do you need somebody doing CPR", vec![]), ("CPR training at the station", vec![]), ("No sustained CPR in progress.", vec![]), ("They're prepping to start CPR", vec![]), ("cpr has not been started yet", vec![]),
+            ("185 cpr still in progress show ems and fire on location", vec![sm_core::CPR]), ("He is about 75. We now have CPR in progress.", vec![sm_core::CPR]), ("They are currently doing chest compressions.", vec![sm_core::CPR]),
             // Questions, plans and denials.
             ("Is the fire out?", vec![]), ("Is everyone out of the house?", vec![]), ("Let me know when the primary is complete.", vec![]), ("The fire is not out.", vec![]), ("Do we have anyone in custody?", vec![]),
             ("The fire is out of the attic.", vec![]), ("Medic 25 responding.", vec![]),

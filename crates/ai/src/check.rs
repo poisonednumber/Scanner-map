@@ -18,6 +18,8 @@ struct Said {
     channels: Vec<String>,
     /// All but the named units are let go.
     frees_others: bool,
+    /// Help isn't needed any more.
+    called_off: bool,
 }
 
 fn tokens(s: &str) -> Vec<String> {
@@ -37,13 +39,13 @@ impl Said {
             }
             numbers.insert(list[i].trim_end_matches(|c: char| c.is_alphabetic()).to_string());
         }
-        Self { text: transcript.to_string(), frees_others: rules::frees_others(transcript), words: list.iter().cloned().collect(), list, numbers, channels: rules::channel_ranges(transcript).into_iter().map(|c| tokens(&transcript[c]).concat()).collect() }
+        Self { text: transcript.to_string(), frees_others: rules::frees_others(transcript), called_off: rules::called_off(transcript), words: list.iter().cloned().collect(), list, numbers, channels: rules::channel_ranges(transcript).into_iter().map(|c| tokens(&transcript[c]).concat()).collect() }
     }
 
     /// "Tommy Hill, figure 635 at 1353" ends with the dispatcher's own number and the time: nobody lives at 635.
     fn is_reference(&self, n: &str) -> bool {
         const NAMED: &[&str] = &["reference", "ref", "figure"];
-        let is_time = |w: &String| w.len() == 4 && w.parse::<u16>().is_ok_and(|t| t / 100 < 24 && t % 100 < 60);
+        let is_time = |w: &String| w.len() == 4 && w.parse::<u16>().is_ok_and(|t| t / 100 <= 24 && t % 100 < 60);
         let mut at = self.list.iter().enumerate().filter(|(_, w)| *w == n).map(|(i, _)| i).peekable();
         n.len() <= 3 && at.peek().is_some() && at.all(|i| {
             let before = &self.list[i.saturating_sub(2)..i];
@@ -91,6 +93,24 @@ fn bare_street(s: &str) -> &str {
     }
 }
 
+/// "East of Main, Adam Boy Charles 0001, gray sedan": a licence plate, spelled the way the police do, is no part of a place.
+/// What comes before it stays.
+fn without_plate(name: String) -> Option<String> {
+    const SPELLED: &[&str] = &["adam", "boy", "charles", "charlie", "david", "edward", "frank", "george", "henry", "ida", "john", "king", "lincoln", "mary", "nora", "ocean", "paul", "queen", "robert", "sam", "tom", "union", "victor", "william", "x", "xray", "ray", "young", "zebra"];
+    const LETTERS: usize = 3;
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let low: Vec<String> = words.iter().map(|w| tokens(w).concat()).collect();
+    let run = |from: usize| low[from..].iter().take_while(|w| SPELLED.contains(&w.as_str())).collect::<Vec<_>>();
+    // "X ray" is one letter in two words. "King George Edward Drive" goes on with its type.
+    let start = (0..low.len()).find(|i| {
+        let run = run(*i);
+        run.iter().filter(|w| *w.as_str() != *"x").count() >= LETTERS && low.get(i + run.len()).is_none_or(|w| w.bytes().all(|b| b.is_ascii_digit()))
+    });
+    let Some(start) = start else { return Some(name) };
+    let rest = words[..start].join(" ");
+    (low[..start].iter().any(|w| w.bytes().any(|b| b.is_ascii_alphabetic()))).then_some(rest)
+}
+
 /// "You can place Tower 723 in service" names no Place, and "800 MHz" is no address.
 fn is_talk(name: &str) -> bool {
     let all = tokens(name);
@@ -128,8 +148,8 @@ fn is_stretch(m: &LocationMention, said: &Said) -> bool {
 }
 
 fn location(v: &Value, said: &Said) -> Option<LocationMention> {
-    let mut street = text(v, "street").map(|s| bare_street(&s).to_string()).filter(|s| said.name(s) && !is_talk(s)).map(|s| with_direction(s, said));
-    let mut place = text(v, "place").filter(|s| said.name(s) && !is_talk(s));
+    let mut street = text(v, "street").map(|s| bare_street(&s).to_string()).filter(|s| said.name(s) && !is_talk(s)).and_then(without_plate).map(|s| with_direction(s, said));
+    let mut place = text(v, "place").filter(|s| said.name(s) && !is_talk(s)).and_then(without_plate);
     // "8630" at the place "Village Square Terrace" is an address.
     if street.is_none() && place.as_deref().and_then(|p| kind_of(tokens(p).last()?)).is_some() && text(v, "house_number").is_some() {
         street = place.take();
@@ -146,6 +166,11 @@ fn location(v: &Value, said: &Said) -> Option<LocationMention> {
         // A number without its street is no place at all.
         m.house_number = None;
         m.street = (!m.cross_streets.is_empty()).then(|| m.cross_streets.remove(0));
+    }
+    // "Apartment 271 is where it's coming from": a door, of a building somebody else named.
+    let is_door = |p: &str| matches!(&tokens(p)[..], [kind, rest @ ..] if matches!(kind.as_str(), "apartment" | "apt" | "unit" | "room" | "suite") && !rest.is_empty() && rest.iter().all(|w| w.len() == 1 || w.bytes().any(|b| b.is_ascii_digit())));
+    if m.street.is_none() && m.place.as_deref().is_some_and(is_door) {
+        return None;
     }
     if m.house_number.is_none() && m.place.is_none() && is_stretch(&m, said) {
         return None;
@@ -222,9 +247,10 @@ fn sentence_case(kind: &str) -> String {
 /// "Drug", "Two vehicles", "9i", "Bowl alarm": words out of the text that don't say what happened.
 fn says_nothing(kind: &str) -> bool {
     const PLAIN: &[&str] = &["one", "two", "three", "four", "vehicle", "vehicles", "car", "cars", "trouble", "problem", "call", "male", "female", "person", "subject", "drug", "drugs", "light", "electric", "red", "with", "a", "an", "the"];
+    const ALONE: &[&str] = &["ems", "med", "start", "step", "check", "assist", "report", "residence", "citizen", "trucking"];
     let words = tokens(kind);
     let is_garbled = words.iter().all(|w| w.len() <= 3 && w.bytes().any(|b| b.is_ascii_digit()));
-    is_garbled || words.iter().all(|w| PLAIN.contains(&w.as_str())) || matches!(&words[..], [_, last] if last == "alarm")
+    is_garbled || words.iter().all(|w| PLAIN.contains(&w.as_str())) || matches!(&words[..], [w] if ALONE.contains(&w.as_str())) || matches!(&words[..], [_, last] if last == "alarm")
 }
 
 fn call(v: &Value, said: &Said) -> Extraction {
@@ -234,7 +260,7 @@ fn call(v: &Value, said: &Said) -> Extraction {
         .and_then(|t| rules::usual_name(&t).map(str::to_string).or(Some(t).filter(|t| !says_nothing(t) && !is_copied(t))));
     Extraction {
         is_incident_related: true,
-        is_new_dispatch: v["new_dispatch"].as_bool().unwrap_or(false),
+        is_new_dispatch: v["new_dispatch"].as_bool().unwrap_or(false) && !said.called_off,
         incident_type: kind.or_else(|| category.as_deref().map(|c| general(c).to_string())).map(|t| sentence_case(&t)),
         category,
         priority: text(v, "priority").and_then(|p| Priority::parse(&p)),
@@ -258,6 +284,25 @@ fn same_unit(a: &str, b: &str) -> bool {
 fn without_crew(name: &str) -> Option<&str> {
     let rest = name.strip_suffix(['B', 'C', 'D'])?;
     rest.ends_with(|c: char| c.is_ascii_digit()).then_some(rest)
+}
+
+/// "That is clear. 1626 Spring Road and Elm for a minor accident", said at 16:26: dispatchers end with the time, and what
+/// follows it is no house number. One that is read out again, or that starts a block, is meant as an address.
+/// Past midnight some go on with 2419.
+pub fn without_clock(ex: Extraction, transcript: &str, local_time: &str) -> Extraction {
+    const DAY: i32 = 24 * 60;
+    let minutes = |h: &str, m: &str| Some((h.parse::<i32>().ok()?, m.parse::<i32>().ok()?)).filter(|(h, m)| (0..=24).contains(h) && (0..60).contains(m)).map(|(h, m)| h * 60 + m);
+    let Some(now) = local_time.split_whitespace().last().and_then(|t| t.split_once(':')).and_then(|(h, m)| minutes(h, m)) else { return ex };
+    let said = tokens(transcript);
+    let is_clock = |n: &str| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()) && said.iter().filter(|w| *w == n).count() == 1
+        && minutes(&n[..2], &n[2..]).is_some_and(|t| { let off = (t - now).rem_euclid(DAY); off.min(DAY - off) <= 2 });
+    let place = |l: LocationMention| {
+        let Some(n) = l.house_number.clone().filter(|n| !l.is_block && is_clock(n)) else { return Some(l) };
+        let text = l.text.trim_start().strip_prefix(&n).map_or(l.text.as_str(), str::trim_start).to_string();
+        Some(LocationMention { house_number: None, text, ..l }).filter(|l| l.street.is_some() || l.place.is_some() || !l.cross_streets.is_empty())
+    };
+    let others = ex.others.into_iter().map(|o| without_clock(o, transcript, local_time)).collect();
+    Extraction { locations: ex.locations.into_iter().filter_map(place).collect(), others, ..ex }
 }
 
 /// The rules quote exactly, so theirs come first; the model fills in what they lack and adds places they missed.
@@ -449,6 +494,57 @@ mod tests {
     }
 
     #[test]
+    fn a_weapons_disturbance_is_more_urgent_than_a_disturbance() {
+        let read = |said: &str| { let e = run(said, json!({ "calls": [{ "new_dispatch": true, "type": "Disturbance", "category": "disturbance", "priority": "p3", "locations": [{ "house_number": "1200", "street": "Sample Drive" }] }] })); (e.incident_type.unwrap_or_default(), e.priority) };
+        assert_eq!(read("Weapons disturbance 1200 Sample Drive reference number 12."), ("Weapons disturbance".to_string(), Some(Priority::P2)));
+        assert_eq!(read("Weapons disturbance 1200 Sample Drive, boyfriend has poured gasoline all over the house."), ("Threat to start a fire".to_string(), Some(Priority::P1)));
+        assert_eq!(read("Disturbance 1200 Sample Drive."), ("Disturbance".to_string(), Some(Priority::P3)));
+    }
+
+    #[test]
+    fn the_time_is_no_house_number() {
+        let number = |said: &str, n: &str, clock: &str| without_clock(run(said, answer(json!([{ "house_number": n, "street": "Sample Road" }]), json!([]))), said, clock).locations.into_iter().map(|l| (l.house_number, l.text.contains(n))).collect::<Vec<_>>();
+        let (gone, kept) = (vec![(None, false)], |n: &str| vec![(Some(n.to_string()), true)]);
+        assert_eq!(number("That is clear. 1626 Sample Road for a minor accident.", "1626", "Tue 16:26"), gone);
+        assert_eq!(number("That is clear. 1626 Sample Road for a minor accident.", "1626", "Tue 16:28"), gone);
+        assert_eq!(number("Minor accident, 2359 Sample Road.", "2359", "Wed 00:01"), gone);
+        assert_eq!(number("Minor accident, 2419 Sample Road.", "2419", "Wed 00:19"), gone);
+        assert_eq!(number("That is clear. 1626 Sample Road for a minor accident.", "1626", "Tue 16:40"), kept("1626"));
+        assert_eq!(number("That is clear. 1626 Sample Road for a minor accident.", "1626", ""), kept("1626"));
+        assert_eq!(number("Engine 2, 1626 Sample Road. Engine 2, 1626 Sample Road.", "1626", "Tue 16:26")[0].0.as_deref(), Some("1626"), "read out twice");
+        assert_eq!(number("Engine 2, 16260 Sample Road.", "16260", "Tue 16:26"), kept("16260"));
+    }
+
+    #[test]
+    fn calling_off_help_sends_nobody() {
+        let new = |said: &str| run(said, serde_json::json!({ "calls": [{ "new_dispatch": true, "type": "Wrecker request", "category": "traffic", "locations": [{ "house_number": "1200", "street": "Sample Freeway" }] }] })).is_new_dispatch;
+        assert!(!new("No more wreckers, Sample Freeway. No more wreckers, 1200 Sample Freeway."));
+        assert!(!new("Two truckers, no wreckers needed, 1200 Sample Freeway, no wreckers needed"));
+        assert!(new("Need a wrecker at 1200 Sample Freeway."));
+    }
+
+    #[test]
+    fn an_apartment_alone_is_no_place() {
+        let new = |said: &str, place: &str| { let e = run(said, answer(json!([{ "place": place }]), json!([]))); (e.locations.len(), e.is_new_dispatch) };
+        assert_eq!(new("Frank 29, apartment 271 is going to be where the disturbance is coming from", "apartment 271"), (0, false));
+        assert_eq!(new("Disturbance at the Room Store", "Room Store").0, 1);
+    }
+
+    #[test]
+    fn a_licence_plate_is_no_street() {
+        let street = |said: &str, number: &str, street: &str| run(said, answer(json!([{ "house_number": number, "street": street }]), json!([]))).locations.len();
+        assert_eq!(street("1300 block, adam boy charles 0001, gray sedan", "1300", "adam boy charles"), 0);
+        assert_eq!(street("Station 6 at david edward frank 0002", "0002", "david edward frank"), 0);
+        assert_eq!(street("Main, x ray george henry 0003, black sedan", "0003", "x ray george henry"), 0);
+        assert_eq!(street("ida john king 0004, black sedan", "0004", "ida john king"), 0);
+        let e = run("700 block east of main, x ray lincoln mary 0005 x ray lincoln mary 0005 black sedan", answer(json!([{ "house_number": "700", "block": true, "street": "east of main x ray lincoln mary 0005 x ray lincoln mary 0005" }]), json!([])));
+        assert_eq!(e.locations[0].street.as_deref(), Some("east of main"));
+        assert_eq!(street("Welfare check, 1200 King George Edward Drive", "1200", "King George Edward Drive"), 1);
+        assert_eq!(street("Welfare check, 1200 King Edward Drive", "1200", "King Edward Drive"), 1);
+        assert_eq!(street("Welfare check, 1200 Robert King", "1200", "Robert King"), 1);
+    }
+
+    #[test]
     fn two_exits_of_a_highway_are_no_corner() {
         let corner = |t: &str| run(t, answer(json!([{ "street": "Hartford", "cross_streets": ["Tillery Ave"] }]), json!([]))).locations.len();
         assert_eq!(corner("All units on the collision on the highway between Hartford and Tillery Ave, go in service."), 0);
@@ -503,10 +599,10 @@ mod tests {
 
     #[test]
     fn words_out_of_the_text_are_no_kind_of_call() {
-        for kind in ["9i", "Two vehicles", "Trouble", "Drug", "Bowl alarm", "Red electric light"] {
+        for kind in ["9i", "Two vehicles", "Trouble", "Drug", "Bowl alarm", "Red electric light", "Med", "Ems", "Start"] {
             assert!(says_nothing(kind), "{kind}");
         }
-        for kind in ["Fire alarm sounding", "Male on street with no clothes on", "Wellness check", "Loud party"] {
+        for kind in ["Fire alarm sounding", "Male on street with no clothes on", "Wellness check", "Loud party", "Citizen assist", "Forgery"] {
             assert!(!says_nothing(kind), "{kind}");
         }
     }

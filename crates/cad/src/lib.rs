@@ -279,7 +279,7 @@ fn apply(b: &mut Board, f: &Facts, ex: &Extraction, verdict: Verdict, fresh: boo
     }
     b.positions(f)?;
     let Some(id) = open else { return Ok(id) };
-    b.reported(id, f, &ex.milestones)?;
+    b.reported(id, f, ex)?;
     let locked = b.locked(id)?.iter().any(|l| l == "status");
     let i = b.incident(id)?;
     match ex.incident_status {

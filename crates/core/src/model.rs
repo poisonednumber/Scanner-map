@@ -184,6 +184,9 @@ pub struct LocationMention {
     pub unit: Option<String>,
 }
 
+/// The one turning point that says how bad it is, whoever reports it.
+pub const CPR: &str = "CPR in progress";
+
 /// Everything read out of one transcript, by the AI, the rules, or both.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

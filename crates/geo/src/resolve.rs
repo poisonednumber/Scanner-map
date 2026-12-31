@@ -774,6 +774,9 @@ impl<'a> Resolver<'a> {
         if found.is_empty() && let Some(t) = m.city.as_deref().and_then(|c| self.town(c)) {
             found.push(Cand { at: t.at, label: t.name.clone(), score: 0.3, radius: 3000.0, method: GeoMethod::Area, reasons: vec![format!("only {} was given", t.name)], alike: None, like: None, is_same_name: false });
         }
+        if let (Some(_), Some(s)) = (number, &street) {
+            by_side(&mut found, s);
+        }
         found.sort_by(|a, b| b.score.total_cmp(&a.score));
         Ok(found)
     }
@@ -859,6 +862,25 @@ impl<'a> Resolver<'a> {
             method: first.method, provider: provider.into(), reasons,
             alternatives: distinct[1..].iter().take(4).map(|c| PlacementAlt { lat: round(c.at.0), lon: round(c.at.1), label: label(c), confidence: (c.score * 100.0).round() / 100.0 }).collect(),
         })
+    }
+}
+
+/// "2100 FM 1960 Road West": a highway's numbers start over on the other side of town, and the side that was said tells the
+/// two apart. Only between places that fit about equally well; of two on the same side it says nothing.
+fn by_side(found: &mut [Cand], said: &str) {
+    const EQUAL: f64 = 0.92;
+    const OTHER_SIDE: f64 = 0.8;
+    const SIDES_APART_M: f64 = 5000.0;
+    let road = street::Street::parse(said);
+    let toward = |p: Pt| match road.dir { "n" => p.0, "s" => -p.0, "e" => p.1, _ => -p.1 };
+    if road.route.is_none() || !matches!(road.dir, "n" | "s" | "e" | "w") {
+        return;
+    }
+    let top = found.iter().map(|c| c.score).fold(0.0, f64::max);
+    let is_equal = |c: &Cand| c.score >= top * EQUAL && matches!(c.method, GeoMethod::AddressPoint | GeoMethod::AddressRange);
+    let Some(at) = found.iter().filter(|c| is_equal(c)).map(|c| c.at).max_by(|a, b| toward(*a).total_cmp(&toward(*b))) else { return };
+    for c in found.iter_mut().filter(|c| is_equal(c) && plane::dist(c.at, at) > SIDES_APART_M) {
+        c.score *= OTHER_SIDE;
     }
 }
 

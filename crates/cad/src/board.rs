@@ -240,11 +240,33 @@ impl<'a> Board<'a> {
         Ok(())
     }
 
+    /// CPR needs no dispatcher to be urgent. "Sick person" is then a cardiac arrest; a crash stays a crash.
+    fn life_and_death(&mut self, id: i64, f: &Facts) -> Result<()> {
+        const KIND: &str = "Cardiac arrest";
+        let (i, locked) = (self.incident(id)?, self.locked(id)?);
+        let free = |field: &str| !locked.iter().any(|l| l == field);
+        if i.priority > Priority::P1 && free("priority") {
+            self.tx.execute("UPDATE incidents SET priority='p1' WHERE id=?1", [id])?;
+            self.note(id, f.at, "priority", "Raised to P1", Some(f.call))?;
+        }
+        if matches!(i.category.as_str(), "medical" | "welfare" | "other") && i.incident_type != KIND && free("incidentType") {
+            self.tx.execute("UPDATE incidents SET incident_type=?1,category='medical' WHERE id=?2", params![KIND, id])?;
+            self.note(id, f.at, "note", format!("Now {KIND}"), Some(f.call))?;
+        }
+        Ok(())
+    }
+
     /// Turning points, each once. Whoever reports one from the working channel is there.
-    pub fn reported(&mut self, id: i64, f: &Facts, milestones: &[String]) -> Result<()> {
-        let known = self.incident(id)?.progress;
-        for m in milestones.iter().filter(|m| !known.contains(m)) {
+    pub fn reported(&mut self, id: i64, f: &Facts, ex: &Extraction) -> Result<()> {
+        let (i, milestones) = (self.incident(id)?, &ex.milestones);
+        // On a busy channel "starting the CPR" without a name may belong to the call next to this one.
+        let named = !ex.units.is_empty() && f.units.iter().any(|m| i.units.iter().any(|u| u.unit_id == m.unit && u.cleared_at.is_none()));
+        let fits = named || matches!(i.category.as_str(), "medical" | "welfare");
+        for m in milestones.iter().filter(|m| !i.progress.contains(m) && (fits || *m != sm_core::CPR)) {
             self.note(id, f.at, "progress", m.as_str(), Some(f.call))?;
+            if m == sm_core::CPR {
+                self.life_and_death(id, f)?;
+            }
         }
         let Some(unit) = f.speaker.filter(|_| !milestones.is_empty() && !f.by_dispatcher && f.role == TalkgroupRole::Tactical) else { return Ok(()) };
         if self.unit(unit)?.incident_id == Some(id) {
