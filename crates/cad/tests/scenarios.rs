@@ -1049,6 +1049,18 @@ async fn incidents_listed_twice_are_pointed_out() {
     assert_eq!((r.incident(a).same_as, r.incident(b).same_as, j.times("same")), (None, None, 1), "a person said no");
 }
 
+/// An AI that would join anything isn't asked about two that one call named, each at its own address.
+#[tokio::test]
+async fn two_calls_read_out_together_are_never_merged() {
+    let j = Arc::new(Helper { same: true, ..Default::default() });
+    let r = Radio::new(Some(j.clone()));
+    r.cfg.update(|c| c.cad.ai_duplicates = "merge".into()).unwrap();
+    r.say(0, DISPATCH, CONSOLE, "Engine 5, house fire, 8630 Fenton Street. Engine 19, fire alarm, 900 Thayer Avenue.").await;
+    assert_eq!(r.open().len(), 2);
+    r.cad.help(r.t0 + 90_000).await.unwrap();
+    assert_eq!((r.open().len(), j.times("same")), (2, 0));
+}
+
 #[tokio::test]
 async fn incidents_listed_twice_are_merged_when_allowed() {
     for by_hand in [false, true] {
@@ -1244,5 +1256,63 @@ async fn a_crew_that_takes_over_keeps_it_open() {
             r.wait_until(1200 + 4 * 60).await;
             assert_eq!(r.incident(id).close_reason.as_deref(), Some("radio"));
         }
+    }
+}
+
+#[tokio::test]
+async fn a_paged_crew_answers_minutes_later() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "12401 Georgia Avenue, chest pain, Box Area 1901.").await.unwrap();
+    assert_eq!(r.say(240, DISPATCH, 101, "Engine 74 responding.").await, Some(id));
+    assert_eq!(r.unit("E74").incident_id, Some(id));
+    // With two of them waiting nobody can tell which one a crew goes to.
+    let r = Radio::new(None);
+    r.say(0, DISPATCH, CONSOLE, "12401 Georgia Avenue, chest pain, Box Area 1901.").await.unwrap();
+    r.say(60, DISPATCH, CONSOLE, "7101 Democracy Boulevard, fall, Box Area 2001.").await.unwrap();
+    assert_eq!(r.say(300, DISPATCH, 101, "Engine 74 responding.").await, None);
+    // And much later it is something nobody heard.
+    let r = Radio::new(None);
+    r.say(0, DISPATCH, CONSOLE, "12401 Georgia Avenue, chest pain, Box Area 1901.").await.unwrap();
+    assert_eq!(r.say(900, DISPATCH, 101, "Engine 74 responding.").await, None);
+}
+
+#[tokio::test]
+async fn an_ambulance_on_its_way_to_hospital_doesnt_keep_it_open() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, CHEST).await.unwrap();
+    r.say(600, DISPATCH, 119, "Engine 19 is in service.").await;
+    r.say(660, DISPATCH, 131, "Medic 31 transporting to Holy Cross Hospital.").await;
+    r.wait_until(660 + 29 * 60).await;
+    assert_eq!(r.incident(id).closed_at, None);
+    r.wait_until(660 + 31 * 60).await;
+    assert_eq!(r.incident(id).close_reason.as_deref(), Some("quiet"));
+}
+
+#[tokio::test]
+async fn small_talk_on_a_police_channel_doesnt_keep_a_stop_open() {
+    let r = Radio::new(None);
+    r.sql(&format!("UPDATE talkgroups SET service='police',role='dispatch' WHERE tgid={TAC}"));
+    let id = r.say(0, TAC, 334, "We've got a fight at 4511 Walsh Street.").await.unwrap();
+    r.sql(&format!("UPDATE talkgroups SET role='tactical' WHERE tgid={TAC}"));
+    assert_eq!(r.say(120, TAC, 334, "He's reaching over to the side.").await, Some(id));
+    let mut last = None;
+    for n in 1..30 {
+        last = r.say(120 + n * 180, TAC, 334, "Anybody want something to eat?").await;
+    }
+    assert_eq!(last, None);
+    r.wait_until(120 + 30 * 180).await;
+    assert!(r.incident(id).closed_at.is_some());
+}
+
+#[tokio::test]
+async fn the_neighbours_heard_the_number_or_the_street_differently() {
+    for (theirs, lat) in [("4922 Sampleton Road", 39.101), ("4929 Example Road", 39.1005)] {
+        let r = Radio::new(None);
+        let next = r.neighbour();
+        let at = |lat: f64| move |c: &mut Call| c.placement = Some(Placement { lat, lon: -77.0, label: "there".into(), confidence: 0.94, radius_m: 15.0, method: GeoMethod::AddressPoint, ..Default::default() });
+        let id = r.say_with(0, DISPATCH, CONSOLE, "4922 Example Road, sick person, Medic 712.", at(39.1)).await.unwrap();
+        r.tune(next);
+        assert_eq!(r.say_with(90, DISPATCH, CONSOLE, &format!("{theirs}, sick person, Medic 712, respond on 8 Alpha 1."), at(lat)).await, Some(id));
+        assert_ne!(r.say_with(120, DISPATCH, CONSOLE, &format!("{theirs}, sick person, Medic 31, respond on 8 Alpha 1."), at(39.2)).await, Some(id));
     }
 }

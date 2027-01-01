@@ -15,11 +15,17 @@ const LETTERS: Record<string, string> = Object.fromEntries((
 const DIGITS: Record<string, string> = { zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9' }
 /** Sides of a building and grades of a call are read out in these, never a plate by themselves. */
 const SIDES = new Set(['alpha', 'bravo', 'charlie', 'delta', 'echo'])
-const CUES = new Set(['tag', 'tags', 'plate', 'plates', 'registration', 'registrations'])
+const TAGS = new Set(['tag', 'tags', 'plate', 'plates', 'registration', 'registrations'])
+/** What "tag" is heard as after the name of a state. */
+const NEARLY_TAG = new Set(['tagg', 'tack', 'tac', 'tech', 'type', 'side'])
+/** What "Maryland" is heard as in front of a tag. */
+const NEARLY_MARYLAND = new Set(['marilyn', 'merlin', 'marlin', 'merle', 'merrill', 'meryl', 'myrtle'])
+/** Words a number is heard as. They count where a number belongs: Maryland's plates start with one. */
+const NEARLY_DIGITS: Record<string, string> = { won: '1', to: '2', too: '2', free: '3', tree: '3', for: '4', ford: '4', ate: '8', hate: '8', kate: '8', non: '9', night: '9' }
 const STATES = new Set((
   'alabama,alaska,arizona,arkansas,california,colorado,connecticut,delaware,florida,georgia,hawaii,idaho,illinois,indiana,iowa,kansas,kentucky,louisiana,maine,maryland,massachusetts,michigan,minnesota,' +
   'mississippi,missouri,montana,nebraska,nevada,new hampshire,new jersey,new mexico,new york,north carolina,north dakota,ohio,oklahoma,oregon,pennsylvania,rhode island,south carolina,south dakota,tennessee,' +
-  'texas,utah,vermont,virginia,washington,west virginia,wisconsin,wyoming,dc,district of columbia'
+  'texas,utah,vermont,virginia,washington,west virginia,wisconsin,wyoming,dc,d c,district of columbia'
 ).split(','))
 /** What is written right after one of these is the model: "Lexus GS 350". */
 const MAKES = new Set((
@@ -55,7 +61,7 @@ function pieceAt(words: Word[], i: number): Piece | null {
   if (LETTERS[w.low]) return piece(LETTERS[w.low]!)
   // "Occupied one time" comes right after many a plate.
   if (DIGITS[w.low]) return next === 'time' || next === 'times' ? null : piece(DIGITS[w.low]!)
-  if (/^\d{1,4}$/.test(w.low)) return next === 'time' || next === 'times' ? null : piece(w.low)
+  if (/^\d{1,5}$/.test(w.low)) return next === 'time' || next === 'times' ? null : piece(w.low)
   if (/^[b-hj-z]$/.test(w.low)) return piece(w.low.toUpperCase())
   if (/^(?=.*\d)(?=.*[a-z])[a-z0-9]{2,7}$/.test(w.low) && !/^\d+(?:st|nd|rd|th|s)$/.test(w.low)) return piece(w.low.toUpperCase(), w, true)
   return null
@@ -64,7 +70,22 @@ function pieceAt(words: Word[], i: number): Piece | null {
 const count = (s: string, re: RegExp) => s.match(re)?.length ?? 0
 /** Shapes no unit has: two letters or more with four digits, or three letters with three. */
 const isPlain = (s: string) => /^(?:\d?[A-Z]{2}\d{4}|[A-Z]{3}\d{3,4}|\d[A-Z]{2}\d{3}[A-Z])$/.test(s)
+/** Shapes that count once a tag or a state is named: longer numbers, California's "7ABC441" and New Jersey's "Z44VNR". */
+const isNamed = (s: string) => /^(?:[A-Z]{2}\d{5}|\d{5}[A-Z]{2}|\d[A-Z]{3}\d{3}|[A-Z]\d{2}[A-Z]{3})$/.test(s)
 const isCued = (p: Piece[], s: string) => s.length >= 5 && s.length <= 7 && count(s, /\d/g) >= 2 && (count(s, /[A-Z]/g) >= 2 || p.some((x) => x.isMixed))
+
+/** "Mary David, 1-0-2-9-3-5-5": three more digits or so after it make it a driver's licence. "10-4" is an answer. */
+function goesOn(text: string, words: Word[], from: number): boolean {
+  let digits = 0
+  let end = from
+  for (const w of words.filter((w) => w.start >= from)) {
+    const count = DIGITS[w.low] ? 1 : /^\d+$/.test(w.low) ? w.low.length : 0
+    if (!/^[\s,-]{0,3}$/.test(text.slice(end, w.start)) || !count || !digits && w.low === '10') break
+    digits += count
+    end = w.end
+  }
+  return digits >= 3
+}
 
 /** The first stretch of pieces that makes a plate, longest first. */
 function within(run: Piece[], fits: (p: Piece[], s: string) => boolean): Piece[] | null {
@@ -77,14 +98,40 @@ function within(run: Piece[], fits: (p: Piece[], s: string) => boolean): Piece[]
   return null
 }
 
-function stateBefore(words: Word[], from: number, to: number): string | null {
-  for (let i = to - 1; i >= Math.max(0, from); i--) {
-    for (const n of [3, 2, 1]) {
-      const name = words.slice(i, Math.min(i + n, to)).map((w) => w.low).join(' ')
-      if (STATES.has(name)) return i > 0 && name === 'virginia' && words[i - 1]!.low === 'west' ? 'west virginia' : name
-    }
+/** A state's name that ends right before word `end`. */
+function stateEnding(words: Word[], end: number): string | null {
+  for (const n of [3, 2, 1]) {
+    const name = end < n ? '' : words.slice(end - n, end).map((w) => w.low).join(' ')
+    if (STATES.has(name)) return name === 'd c' ? 'dc' : name
   }
   return null
+}
+const isNearlyMaryland = (words: Word[], i: number) => NEARLY_MARYLAND.has(words[i]?.low ?? '')
+const isTag = (words: Word[], k: number) => TAGS.has(words[k]!.low) || NEARLY_TAG.has(words[k]!.low) && (isNearlyMaryland(words, k - 1) || !!stateEnding(words, k))
+/** "tag" within a few words before; "Tag Group 8" is a channel, misheard. */
+function cueBefore(words: Word[], i: number): number {
+  for (let k = i - 1; k >= Math.max(0, i - NEAR); k--) if (isTag(words, k) && !(k + 1 < i && words[k + 1]!.low === 'group')) return k
+  return -1
+}
+/** "Maryland tag" or "tag out of Maryland": the state named last before the plate. */
+function stateBefore(words: Word[], cue: number, plate: number): string | null {
+  for (let i = plate - 1; i >= Math.max(0, cue - 3); i--) {
+    const state = isNearlyMaryland(words, i) && (i + 1 === cue || i + 1 === plate) ? 'maryland' : stateEnding(words, i + 1)
+    if (state) return state
+  }
+  return null
+}
+/** The state said right before the plate, with no "tag": "Maryland 8, Frank Paul, 4418". */
+const stateRightBefore = (words: Word[], i: number) => (isNearlyMaryland(words, i - 1) ? 'maryland' : stateEnding(words, i))
+/**
+ * The first digit of a Maryland plate, heard as a word: "Maryland registration, non-Frank David 4418".
+ * With no state named, only where a sentence starts: "I gave it to Frank" is no number.
+ */
+function firstDigit(text: string, words: Word[], i: number, state: string | null): string | null {
+  const w = words[i - 1]
+  const digit = w && Object.hasOwn(NEARLY_DIGITS, w.low) ? NEARLY_DIGITS[w.low]! : null
+  if (!w || !digit || !/^[\s,-]*$/.test(text.slice(w.end, words[i]!.start))) return null
+  return (state ? state === 'maryland' : /(?:^|[.?!])\s*$/.test(text.slice(0, w.start))) ? digit : null
 }
 
 export const bare = (plate: string) => plate.replaceAll(' ', '')
@@ -95,12 +142,15 @@ export function plates(text: string): Plate[] {
   const words = split(text)
   const out: Plate[] = []
   let i = 0
+  let afterOne = -1
   while (i < words.length) {
     const first = pieceAt(words, i)
     if (!first) { i++; continue }
-    const cue = words.slice(Math.max(0, i - NEAR), i).findLastIndex((w, k, all) => CUES.has(w.low) && all[k + 1]?.low !== 'group')
-    const cueAt = cue < 0 ? -1 : Math.max(0, i - NEAR) + cue
-    const joins = cueAt < 0 ? /^[\s,-]{0,3}$/ : /^[\s,.-]{0,3}$/
+    // "Signal 8, John Young 4418": asking for a plate to be looked up, not its first digit.
+    if (words[i - 1]?.low === 'signal' && /^\d+$/.test(first.chars)) { i++; continue }
+    const cueAt = cueBefore(words, i)
+    const named = stateRightBefore(words, i)
+    const joins = cueAt < 0 && !named ? /^[\s,-]{0,3}$/ : /^[\s,.-]{0,3}$/
     const run = [first]
     let next = first.start === words[i]!.start && first.end === words[i]!.end ? i + 1 : i + 2
     while (next < words.length) {
@@ -109,13 +159,26 @@ export function plates(text: string): Plate[] {
       run.push(p)
       next += p.end === words[next]!.end ? 1 : 2
     }
-    // Unasked for, it must be spelled in words: "ALS708" and "SPO2 96" have the shape as well. More numbers after it make it a licence.
-    const isSpelled = (p: Piece[]) => p.filter((x) => x.isWord).length >= 2 && p.some((x) => x.isWord && !SIDES.has(x.low)) && !/^\d{3}/.test(run[run.indexOf(p.at(-1)!) + 1]?.chars ?? '')
-    const plain = within(run, (p, s) => isPlain(s) && (cueAt >= 0 || isSpelled(p)))
-    const found = plain ?? (cueAt >= 0 && isCued(run, run.map((p) => p.chars).join('')) ? run : null)
+    // Unasked for, it must be spelled in words: "ALS708" and "SPO2 96" have the shape as well.
+    const isSpelled = (p: Piece[]) => p.filter((x) => x.isWord).length >= 2 && p.some((x) => x.isWord && !SIDES.has(x.low)) && !goesOn(text, words, p.at(-1)!.end)
+    // "George Robert 4418, 5 George Robert 4418": the 5 begins the next one.
+    const takesNext = (p: Piece[]) => /^\d$/.test(p.at(-1)!.chars) && !!run[run.indexOf(p.at(-1)!) + 1]?.isWord
+    const plain = within(run, (p, s) => (isPlain(s) || (cueAt >= 0 || !!named) && isNamed(s) && !takesNext(p)) && (cueAt >= 0 || isSpelled(p)))
+    const found = plain ?? (cueAt >= 0 && i !== afterOne && isCued(run, run.map((p) => p.chars).join('')) ? run : null)
     // Letters said as words are a plate even there: "a Lexus, Tom Nora Sam 350".
     const isModel = found?.[0] === first && MAKES.has(words[i - 1]?.low ?? '') && MODEL.test(found.map((p) => p.chars).join('')) && !found.some((p) => p.isWord)
-    if (found && !isModel) out.push({ start: found[0]!.start, end: found.at(-1)!.end, plate: written(found.map((p) => p.chars).join('')), state: cueAt < 0 ? null : stateBefore(words, cueAt - 3, found[0]!.at) })
+    if (found && !isModel) {
+      const at = found[0]!.at
+      const state = (cueAt < 0 ? null : stateBefore(words, cueAt, at)) ?? (found[0] === first ? named : null)
+      const plate = found.map((p) => p.chars).join('')
+      const digit = /^[A-Z]{2}\d{4}$/.test(plate) ? firstDigit(text, words, at, state ?? stateRightBefore(words, at - 1)) : null
+      out.push({ start: digit ? words[at - 1]!.start : found[0]!.start, end: found.at(-1)!.end, plate: written((digit ?? '') + plate), state })
+      // What follows without a pause may be the next one, or the same again.
+      i = words.findIndex((w) => w.start >= found.at(-1)!.end)
+      if (i < 0) break
+      afterOne = i
+      continue
+    }
     i = next
   }
   return out

@@ -201,7 +201,10 @@ impl Cad {
                 }
                 let limit = cfg.cad.idle_close_min[match i.priority { Priority::P1 => 0, Priority::P2 => 1, Priority::P3 => 2, Priority::P4 => 3 }].max(1) * MINUTE;
                 // With no unit known to be there, nobody can say it is over, so silence counts sooner. If one speaks up after all, it opens again.
-                let limit = if nobody_named || nobody_heard { limit.min(cfg.cad.idle_close_min[2].max(1) * MINUTE) } else { limit };
+                // Whoever is left takes a patient away: the scene is over, and the crew says little until it is free again.
+                let mut left = i.units.iter().filter(|u| u.cleared_at.is_none()).peekable();
+                let all_leaving = left.peek().is_some() && left.all(|u| matches!(u.status, UnitStatus::Transporting | UnitStatus::AtHospital));
+                let limit = if nobody_named || nobody_heard || all_leaving { limit.min(cfg.cad.idle_close_min[2].max(1) * MINUTE) } else { limit };
                 let done = !i.units.is_empty() && i.units.iter().all(|u| u.cleared_at.is_some_and(|c| now - c > EMPTY_FOR)) && now - i.updated_at > EMPTY_FOR;
                 if done && i.units.iter().any(|u| u.status == UnitStatus::Unknown) {
                     b.close(i.id, "quiet", "Its units weren't heard from any more", now, None)?;

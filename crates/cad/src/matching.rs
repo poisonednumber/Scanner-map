@@ -11,6 +11,8 @@ use sm_core::{Extraction, Incident, Service, TalkgroupRole, UnitStatus};
 const MINUTE: i64 = 60_000;
 /// "Engine 74 responding" this soon after a dispatch answers it.
 const ACK: i64 = 45_000;
+/// Where crews come from home, one that was paged says it is going only minutes later.
+const TURNS_OUT: i64 = 10 * MINUTE;
 /// A radio that talked on an incident keeps belonging to it this long.
 const RADIO_TIE: i64 = 60 * MINUTE;
 /// After this long without a word about the incident, its radios alone don't bring it back: they have moved on.
@@ -73,6 +75,8 @@ pub struct Memory {
     /// When somebody said they were clear while no unit was known to be on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cleared_at: Option<i64>,
+    /// When somebody last said something that can only be about it. Small talk of the same officers isn't.
+    pub told_at: i64,
     /// An incident that is probably the same event, and those a person said are not.
     pub same: Option<i64>,
     pub not_same: Vec<i64>,
@@ -191,6 +195,8 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
             Match::Different if akin && f.at - i.opened_at < SAME_NUMBER && f.spot.misheard(&o.memory.spot) => return Ok(Verdict::One(i.id)),
             // Both counties send the same truck to 1290 Main Street: one fire, however many towns have a Main Street.
             Match::Different if same_kind && f.at - i.opened_at < SAME_NUMBER && f.spot.same_words(&o.memory.spot) && (shared || same_crew(c, f, i)?) => return Ok(Verdict::One(i.id)),
+            // And 4409 on one channel is 4400 on the other, or the same number with the street heard wrong.
+            Match::Near | Match::Different if akin && f.at - i.opened_at < SAME_NUMBER && (here == Match::Near || f.spot.same_number_around(&o.memory.spot)) && same_crew(c, f, i)? => return Ok(Verdict::One(i.id)),
             // The same crews to the same building: the flat was misheard once.
             Match::Different if same_kind && shared && f.at - i.opened_at < REREAD && f.spot.same_building(&o.memory.spot) => return Ok(Verdict::One(i.id)),
             // The crew's channel reads the building back, and another flat was heard.
@@ -277,12 +283,16 @@ fn score(open: &[Open], o: &Open, f: &Facts, ex: &Extraction, leaving: bool, sha
     if !leaving {
         s += match place { Match::Same => 4.0, Match::Different | Match::Near if f.at - o.incident.opened_at < SAME_NUMBER && !exact && (f.spot.misheard(&o.memory.spot) || f.spot.slip_of(&o.memory.spot)) => 3.0, Match::Near => 1.0, Match::Unknown => 0.0, Match::Different if f.spot.number.is_some() && o.memory.spot.number.is_some() => -ANOTHER_HOUSE, Match::Different => -2.0 };
     }
+    let told = o.memory.told_at.max(o.incident.opened_at);
+    let leaves = f.leaving || ex.units.iter().any(|u| u.status == Some(UnitStatus::Available));
+    // Officers on their own channel talk all night, about one thing after another.
+    let drifted = o.incident.service == Service::Police && f.at - told > RADIO_LOST && !ours && !leaves && !matches!(place, Match::Same | Match::Near);
     // Other crews talking among themselves, as on a channel for everybody.
     let strangers = !f.units.is_empty() && f.units.iter().all(|u| u.status.is_none() && !o.has(u.unit)) && o.incident.units.iter().any(|u| u.cleared_at.is_none());
     if !strangers && f.radios.iter().any(|r| o.memory.radios.iter().any(|x| (x.0, x.1) == (f.system, *r) && f.at - x.2 < RADIO_TIE)) {
         // On a channel everybody uses, a radio soon talks about something else.
         let own = f.radios.iter().filter(|r| o.memory.radios.iter().any(|x| (x.0, x.1) == (f.system, **r) && f.at - x.2 < RADIO_SURE)).count();
-        let lost = f.at - o.incident.updated_at > RADIO_LOST && !ours && place != Match::Same;
+        let lost = drifted || f.at - o.incident.updated_at > RADIO_LOST && !ours && place != Match::Same;
         s += if lost { 0.5 } else if ex.is_incident_related && place != Match::Different || f.role == TalkgroupRole::Tactical || own * 2 > f.radios.len() { 2.0 } else { 1.0 };
     }
     // The first words after a dispatch are nearly always the answer to it; a unit busy elsewhere outweighs this.
@@ -298,6 +308,12 @@ fn score(open: &[Open], o: &Open, f: &Facts, ex: &Extraction, leaving: bool, sha
     if !another && o.memory.sent_on == here && (0..ACK).contains(&(f.at - o.memory.sent_at)) && ex.is_incident_related {
         s += 1.5;
     }
+    // "Engine 12 responding", minutes after the one call that named no crew and that nobody has answered yet.
+    let goes = f.units.iter().any(|u| matches!(u.status, Some(UnitStatus::EnRoute | UnitStatus::OnScene))) && !f.units.iter().any(|u| open.iter().any(|x| x.has(u.unit)));
+    let waits = |x: &Open| x.memory.sent_on == here && (ACK..TURNS_OUT).contains(&(f.at - x.memory.sent_at)) && matches!(x.incident.service, Service::Fire | Service::Ems) && x.incident.units.is_empty();
+    if goes && !another && place != Match::Different && waits(o) && open.iter().filter(|x| waits(x)).count() == 1 {
+        s += 1.5;
+    }
     // A working channel given to one incident.
     if f.role != TalkgroupRole::Dispatch && f.role != TalkgroupRole::Hospital {
         let using = |x: &Open| {
@@ -305,7 +321,7 @@ fn score(open: &[Open], o: &Open, f: &Facts, ex: &Extraction, leaving: bool, sha
             let lasts = if given { GIVEN } else if x.memory.sent_on == here { SENT_FROM } else { ITS_CHANNEL };
             given && f.at - x.memory.sent_at < GIVEN || x.memory.channels.iter().any(|c| (c.0, c.1) == here && f.at - c.2 < lasts)
         };
-        if !strangers && using(o) && open.iter().filter(|x| using(x)).count() == 1 {
+        if !strangers && !drifted && using(o) && open.iter().filter(|x| using(x)).count() == 1 {
             s += if shared { 0.5 } else { 1.5 };
         }
     }
@@ -313,6 +329,13 @@ fn score(open: &[Open], o: &Open, f: &Facts, ex: &Extraction, leaving: bool, sha
         s += 0.5;
     }
     s
+}
+
+/// Whether the words themselves are about this incident, whoever's radio they came from.
+pub fn is_told(i: &Incident, m: &Memory, f: &Facts, ex: &Extraction) -> bool {
+    let named = f.units.iter().any(|u| i.units.iter().any(|x| x.unit_id == u.unit && x.cleared_at.is_none()));
+    let kind = i.category != "other" && ex.category.as_deref() == Some(i.category.as_str());
+    ex.is_new_dispatch || named || kind || ex.incident_status.is_some() || matches!(f.spot.compare(&m.spot), Match::Same | Match::Near)
 }
 
 /// Officers go from one thing to the next without a word to the dispatcher. After a long silence, their names alone don't

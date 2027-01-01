@@ -16,7 +16,16 @@ const STATES: &[&str] = &[
     "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana",
     "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico", "new york", "north carolina",
     "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia", "washington", "west virginia",
-    "wisconsin", "wyoming", "dc", "district of columbia",
+    "wisconsin", "wyoming", "dc", "d c", "district of columbia",
+];
+const TAGS: &[&str] = &["tag", "tags", "plate", "plates", "registration", "registrations"];
+/// What "tag" is heard as after the name of a state.
+const NEARLY_TAG: &[&str] = &["tagg", "tack", "tac", "tech", "type", "side"];
+/// What "Maryland" is heard as in front of a tag.
+const NEARLY_MARYLAND: &[&str] = &["marilyn", "merlin", "marlin", "merle", "merrill", "meryl", "myrtle"];
+/// Words a number is heard as. They count where a number belongs: Maryland's plates start with one.
+const NEARLY_DIGITS: &[(&str, &str)] = &[
+    ("won", "1"), ("to", "2"), ("too", "2"), ("free", "3"), ("tree", "3"), ("for", "4"), ("ford", "4"), ("ate", "8"), ("hate", "8"), ("kate", "8"), ("non", "9"), ("night", "9"),
 ];
 /// What is written right after one of these is the model: "Lexus GS 350".
 const MAKES: &[&str] = &[
@@ -29,6 +38,9 @@ const LONGEST: usize = 8;
 
 /// Shapes no unit has: two letters or more with four digits, or three letters with three.
 static PLAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\d?[A-Z]{2}\d{4}|[A-Z]{3}\d{3,4}|\d[A-Z]{2}\d{3}[A-Z])$").expect("regex"));
+/// Shapes that count once a tag or a state is named: longer numbers, California's "7ABC441" and New Jersey's "Z44VNR".
+static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[A-Z]{2}\d{5}|\d{5}[A-Z]{2}|\d[A-Z]{3}\d{3}|[A-Z]\d{2}[A-Z]{3})$").expect("regex"));
+static WITHOUT_DIGIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Z]{2}\d{4}$").expect("regex"));
 /// "4471XRAYWilliam" and "5GeorgeYoung3308": all of it in one piece, with nothing else in it.
 static GLUED: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?:\d+|(?i:{}))+$", LETTERS.join("|"))).expect("regex"));
 static GLUED_PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"\d+|(?i:{})", LETTERS.join("|"))).expect("regex"));
@@ -79,7 +91,7 @@ fn piece_at(words: &[Word], i: usize) -> Option<Piece> {
         return (!is_times).then(|| piece(n.to_string()));
     }
     if low.bytes().all(|b| b.is_ascii_digit()) {
-        return (!is_times && low.len() <= 4).then(|| piece(low.into()));
+        return (!is_times && low.len() <= 5).then(|| piece(low.into()));
     }
     if low.len() == 1 {
         return (!matches!(low, "a" | "i")).then(|| piece(low.to_uppercase()));
@@ -91,10 +103,25 @@ fn piece_at(words: &[Word], i: usize) -> Option<Piece> {
 fn joined(p: &[Piece]) -> String {
     p.iter().map(|x| x.chars.as_str()).collect()
 }
-/// Spelled in words: "ALS708" and "SPO2 96" have the shape as well. More numbers after it make it a licence.
-fn is_spelled(run: &[Piece], a: usize, b: usize) -> bool {
-    let words = || run[a..b].iter().filter(|x| x.is_word);
-    words().count() >= 2 && words().any(|x| !x.is_side) && !run.get(b).is_some_and(|x| x.chars.len() >= 3 && x.chars.bytes().take(3).all(|c| c.is_ascii_digit()))
+/// Spelled in words: "ALS708" and "SPO2 96" have the shape as well.
+fn is_spelled(run: &[Piece]) -> bool {
+    let words = || run.iter().filter(|x| x.is_word);
+    words().count() >= 2 && words().any(|x| !x.is_side)
+}
+/// "Mary David, 1-0-2-9-3-5-5": three more digits or so after it make it a driver's licence. "10-4" is an answer.
+fn goes_on(text: &str, words: &[Word], end: usize) -> bool {
+    let from = words.partition_point(|w| w.at.start < end);
+    let (mut digits, mut end) = (0, end);
+    for w in &words[from..] {
+        let gap = &text[end..w.at.start];
+        let count = if DIGITS.contains(&w.low.as_str()) { 1 } else if w.low.bytes().all(|b| b.is_ascii_digit()) { w.low.len() } else { 0 };
+        if gap.len() > 3 || !gap.chars().all(|c| c.is_whitespace() || c == ',' || c == '-') || count == 0 || digits == 0 && w.low == "10" {
+            break;
+        }
+        digits += count;
+        end = w.at.end;
+    }
+    digits >= 3
 }
 /// Any other stretch right after "tag", when it is all there is and mixes letters and digits.
 fn is_cued(run: &[Piece]) -> bool {
@@ -103,17 +130,45 @@ fn is_cued(run: &[Piece]) -> bool {
     (5..=7).contains(&s.len()) && s.len() - letters >= 2 && (letters >= 2 || run.iter().any(|x| x.is_mixed))
 }
 
+/// A state's name that ends right before word `end`, and where it starts.
+fn state_ending(words: &[Word], end: usize) -> Option<(usize, String)> {
+    let (i, name) = [3, 2, 1].into_iter().filter_map(|n| end.checked_sub(n)).map(|i| (i, words[i..end].iter().map(|w| w.low.as_str()).collect::<Vec<_>>().join(" "))).find(|(_, n)| STATES.contains(&n.as_str()))?;
+    Some((i, if name == "d c" { "dc".into() } else { name }))
+}
+fn is_nearly_maryland(words: &[Word], i: usize) -> bool {
+    NEARLY_MARYLAND.contains(&words[i].low.as_str())
+}
+fn is_tag(words: &[Word], k: usize) -> bool {
+    let low = words[k].low.as_str();
+    TAGS.contains(&low) || NEARLY_TAG.contains(&low) && k > 0 && (is_nearly_maryland(words, k - 1) || state_ending(words, k).is_some())
+}
 /// "tag" within a few words before; "Tag Group 8" is a channel, misheard.
 fn cue(words: &[Word], i: usize) -> Option<usize> {
     let from = i.saturating_sub(NEAR);
-    (from..i).rev().find(|&k| matches!(words[k].low.as_str(), "tag" | "tags" | "plate" | "plates" | "registration" | "registrations") && !(k + 1 < i && words[k + 1].low == "group"))
+    (from..i).rev().find(|&k| is_tag(words, k) && !(k + 1 < i && words[k + 1].low == "group"))
 }
 
 /// "Maryland tag" or "tag out of Maryland": the state named last before the plate.
 fn state_before(words: &[Word], cue: usize, plate: usize) -> Option<String> {
-    let name = |i: usize, n: usize| words[i..(i + n).min(plate)].iter().map(|w| w.low.as_str()).collect::<Vec<_>>().join(" ");
-    let (i, state) = (cue.saturating_sub(3)..plate).rev().find_map(|i| [3, 2, 1].into_iter().map(|n| name(i, n)).find(|s| STATES.contains(&s.as_str())).map(|s| (i, s)))?;
-    Some(if state == "virginia" && i > 0 && words[i - 1].low == "west" { "west virginia".into() } else { state })
+    (cue.saturating_sub(3)..plate).rev().find_map(|i| {
+        if is_nearly_maryland(words, i) && (i + 1 == cue || i + 1 == plate) {
+            return Some("maryland".into());
+        }
+        state_ending(words, i + 1).map(|(_, s)| s)
+    })
+}
+/// The state said right before the plate, with no "tag": "Maryland 8, Frank Paul, 4418".
+fn state_right_before(words: &[Word], i: usize) -> Option<String> {
+    if i > 0 && is_nearly_maryland(words, i - 1) { Some("maryland".into()) } else { state_ending(words, i).map(|(_, s)| s) }
+}
+/// The first digit of a Maryland plate, heard as a word: "Maryland registration, non-Frank David 4418".
+/// With no state named, only where a sentence starts: "I gave it to Frank" is no number.
+fn first_digit(text: &str, words: &[Word], i: usize, state: Option<&str>) -> Option<&'static str> {
+    let w = words.get(i.checked_sub(1)?)?;
+    let digit = NEARLY_DIGITS.iter().find(|(said, _)| *said == w.low)?.1;
+    let is_beside = text[w.at.end..words[i].at.start].chars().all(|c| c.is_whitespace() || c == ',' || c == '-');
+    let starts = || text[..w.at.start].trim_end().chars().next_back().is_none_or(|c| matches!(c, '.' | '?' | '!'));
+    (is_beside && match state { Some(s) => s == "maryland", None => starts() }).then_some(digit)
 }
 
 /// A plate somebody types to look it up: "xwf 2307", or the way it's said.
@@ -142,23 +197,44 @@ fn parts(word: &str) -> Vec<Range<usize>> {
 pub fn find(text: &str) -> Vec<Plate> {
     let words = split(text);
     let mut out = vec![];
-    let mut i = 0;
+    let (mut i, mut after_one) = (0, None);
     while i < words.len() {
         let Some(first) = piece_at(&words, i) else { i += 1; continue };
+        // "Signal 8, John Young 4418": asking for a plate to be looked up, not its first digit.
+        if i > 0 && words[i - 1].low == "signal" && first.chars.bytes().all(|b| b.is_ascii_digit()) { i += 1; continue }
         let cue = cue(&words, i);
         let cued = cue.is_some();
-        let joins = |gap: &str| gap.len() <= 3 && gap.chars().all(|c| c.is_whitespace() || c == ',' || c == '-' || cued && c == '.');
+        let named = state_right_before(&words, i);
+        let joins = |gap: &str| gap.len() <= 3 && gap.chars().all(|c| c.is_whitespace() || c == ',' || c == '-' || (cued || named.is_some()) && c == '.');
         let mut next = i + first.words;
         let mut run = vec![first];
         while next < words.len() && let Some(p) = piece_at(&words, next).filter(|p| joins(&text[run[run.len() - 1].at.end..p.at.start])) {
             next += p.words;
             run.push(p);
         }
-        let plain = (0..run.len()).find_map(|a| (a + 1..=run.len().min(a + LONGEST)).rev().find(|b| PLAIN.is_match(&joined(&run[a..*b])) && (cued || is_spelled(&run, a, *b))).map(|b| a..b));
+        let plain = (0..run.len()).find_map(|a| (a + 1..=run.len().min(a + LONGEST)).rev().find(|b| {
+            let s = joined(&run[a..*b]);
+            // "George Robert 4418, 5 George Robert 4418": the 5 begins the next one.
+            let takes_next = run[*b - 1].chars.len() == 1 && !run[*b - 1].is_word && run.get(*b).is_some_and(|p| p.is_word);
+            let fits = PLAIN.is_match(&s) || (cued || named.is_some()) && NAMED.is_match(&s) && !takes_next;
+            fits && (cued || is_spelled(&run[a..*b]) && !goes_on(text, &words, run[*b - 1].at.end))
+        }).map(|b| a..b));
         // Letters said as words are a plate even there: "a Lexus, Tom Nora Sam 350".
         let is_model = |r: &Range<usize>| r.start == 0 && i > 0 && MAKES.contains(&words[i - 1].low.as_str()) && MODEL.is_match(&joined(&run[r.clone()])) && !run[r.clone()].iter().any(|p| p.is_word);
-        if let Some(r) = plain.or_else(|| (cued && is_cued(&run)).then_some(0..run.len())).filter(|r| !is_model(r)) {
-            out.push(Plate { at: run[r.start].at.start..run[r.end - 1].at.end, state: cue.and_then(|c| state_before(&words, c, words.partition_point(|w| w.at.start < run[r.start].at.start))), text: joined(&run[r]) });
+        if let Some(r) = plain.or_else(|| (cued && after_one != Some(i) && is_cued(&run)).then_some(0..run.len())).filter(|r| !is_model(r)) {
+            let start = words.partition_point(|w| w.at.start < run[r.start].at.start);
+            let state = cue.and_then(|c| state_before(&words, c, start)).or(named.filter(|_| r.start == 0));
+            let (mut from, mut plate) = (run[r.start].at.start, joined(&run[r.clone()]));
+            if let Some(d) = Some(()).filter(|()| WITHOUT_DIGIT.is_match(&plate)).and_then(|()| first_digit(text, &words, start, state.as_deref().or(state_right_before(&words, start - usize::from(start > 0)).as_deref()))) {
+                from = words[start - 1].at.start;
+                plate.insert_str(0, d);
+            }
+            let end = run[r.end - 1].at.end;
+            out.push(Plate { at: from..end, state, text: plate });
+            // What follows without a pause may be the next one, or the same again.
+            i = words.partition_point(|w| w.at.start < end);
+            after_one = Some(i);
+            continue;
         }
         i = next;
     }

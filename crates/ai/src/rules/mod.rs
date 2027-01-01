@@ -153,8 +153,9 @@ fn with_more(o: Extraction, more: &Extraction) -> Extraction {
 
 fn one(src: &str, req: &ExtractRequest) -> Extraction {
     let t = Text::new(src);
-    let mut found = units::find(&t);
-    let mut spots = places::find(&t, &found, &req.area);
+    let with_doors = units::with_doors(&t);
+    let mut spots = places::find(&t, &with_doors, &req.area);
+    let mut found = units::without_doors(&t, with_doors);
     // "5270 Hartford, Unit 204": the apartment, read as part of the address.
     found.retain(|f| !spots.iter().any(|s| s.mention.unit.is_some() && (s.from..s.to).contains(&f.from)));
     let kinds = types::find(types::sent_out(src));
@@ -275,7 +276,7 @@ fn read_out(t: &Text, found: &[units::Found], spots: &[places::Spot], service: S
 fn split<'a>(src: &'a str, area: &str) -> Vec<&'a str> {
     let t = Text::new(src);
     let found = units::find(&t);
-    let spots: Vec<_> = places::find(&t, &found, area).into_iter().filter(|s| has_point(&s.mention) && !s.is_hospital).collect();
+    let spots: Vec<_> = places::find(&t, &units::with_doors(&t), area).into_iter().filter(|s| has_point(&s.mention) && !s.is_hospital).collect();
     let mut parts = vec![];
     let mut start = 0;
     for w in spots.windows(2) {
@@ -342,6 +343,32 @@ mod split_tests {
             let e = extract(&ExtractRequest { transcript: said.into(), role: TalkgroupRole::Dispatch, service: Service::Police, ..Default::default() });
             assert!(e.locations.iter().any(|l| l.house_number.as_deref() == Some(number) && l.street.as_deref() == Some(street)), "{said}: {:?}", e.locations);
         }
+    }
+
+    #[test]
+    fn addresses_said_short_or_right_behind_a_crew() {
+        for (said, number, street) in [
+            ("Disorderly at 4417 MLK, two males.", "4417", "MLK"), ("Call me out at 44-17-MLK.", "4417", "MLK"), ("Disorderly, 4417, MLK Junior Highway.", "4417", "MLK Junior Highway"), ("Trespassing at MLK and Hartford.", "", "MLK"),
+            ("Charlie 4, Signal 18 Charlie 4 8600 block, Hartford Lane", "8600", "Hartford Lane"), ("Charlie 4 8660 Hartford Lane, loud music", "8660", "Hartford Lane"),
+            ("Disorderly at 9014Hartford Road.", "9014", "Hartford Road"),
+        ] {
+            let ex = extract(&ExtractRequest { transcript: said.into(), role: TalkgroupRole::Dispatch, service: Service::Police, ..Default::default() });
+            let l = ex.locations.first().cloned().unwrap_or_default();
+            assert_eq!((l.house_number.as_deref().unwrap_or(""), l.street.as_deref().unwrap_or("")), (number, street), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_channel_is_not_chased_and_a_flat_is_no_crew() {
+        let read = |said: &str| {
+            let ex = extract(&ExtractRequest { transcript: said.into(), role: TalkgroupRole::Dispatch, service: Service::Fire, ..Default::default() });
+            (ex.incident_type.unwrap_or_default(), ex.units.iter().map(|u| u.name.clone()).collect::<Vec<_>>().join("+"))
+        };
+        let want = |kind: &str, units: &str| (kind.to_string(), units.to_string());
+        assert_eq!(read("1200 Hartford Drive, Cross Street, Tillery Road. Service Call, CEO Alarm. Engine 2, Pursuit 7 Alpha 1, Box Area 32-4."), want("Carbon monoxide alarm", "Engine 2"));
+        assert_eq!(read("1200 Hartford Drive, fall, BLS, Ambulance 721, Pursuit 201, Box Area 37."), want("Fall", "Ambulance 721"));
+        assert_eq!(read("1200 Hartford Ave, Union 302, Cross Street, Tillery St. Injured person from a fall, BLS. Ambulance 701, proceed 7 Alpha 1."), want("Fall", "Ambulance 701"));
+        assert_eq!(read("Engine 2 is behind a vehicle pursuit on Hartford Road.").0, "Pursuit");
     }
 
     #[test]
@@ -563,11 +590,20 @@ mod split_tests {
             ("Ambulance Local, 4200 Hartford Drive, Cross Street, Tillery Lane, BLS1, Box Area 502, Ambulance 838, respond on Talk Group 8 Alpha 1.", "Medical call"),
             ("Medic Local, 4200 Hartford Drive, Box Area 3110, Paramedic Ambulance, 841, respond on Tac Group 8 Alpha 1.", "Medical call"),
             ("Medic Local, 4200 Hartford Drive, Box Area 3110, Paramedic Engine 851, respond on Tac Group 8 Alpha 1.", "Medical call"),
+            ("4200 Hartford Drive, Cross Street, Tillery Lane, Electric Reaction, ALS1. Paramedic Engine 851, Ambulance 810C, respond 7 Alpha 1.", "Allergic reaction"),
+            ("Hartford Drive, Tillery Lane, percentage collision, BLS, Ambulance 838, respond 7 Alpha 1.", "Crash with injuries"),
+            ("4200 Hartford Drive, Cross Street, Tillery Lane, DOA BLS, Engine 851, respond 7 Alpha 1.", "Person found dead"),
             // A truck or a chief along with it may be anything.
             ("4200 Hartford Drive, Cross Street, Tillery Lane, Butterfield, Ambulance 838, Truck 825, Battalion Chief 885, respond on Talk Group 8 Alpha 1.", "Unknown call"),
         ] {
             assert_eq!(kind(said), want, "{said}");
         }
+    }
+
+    #[test]
+    fn a_report_number_is_no_cardiac_arrest() {
+        let ex = extract(&ExtractRequest { transcript: "Adam 3. 300 DOA. Case number is given.".into(), role: TalkgroupRole::Dispatch, service: Service::Police, ..Default::default() });
+        assert_eq!((ex.is_new_dispatch, ex.incident_type), (false, None));
     }
 
     #[test]

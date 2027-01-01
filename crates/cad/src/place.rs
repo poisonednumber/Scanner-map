@@ -68,6 +68,10 @@ fn alike(a: &str, b: &str) -> bool {
 /// One digit wrong, lost or added in a long number: "20511" for 10511, "15912" for 5912.
 fn one_digit_off(a: &str, b: &str) -> bool {
     let (a, b) = if a.len() <= b.len() { (a.as_bytes(), b.as_bytes()) } else { (b.as_bytes(), a.as_bytes()) };
+    // "Four oh five" for 4005.
+    if a.len() == 3 && b.len() == 4 {
+        return (1..3).any(|i| b[i] == b'0' && [&b[..i], &b[i + 1..]].concat() == a);
+    }
     if a.len() < 4 || b.len() - a.len() > 1 {
         return false;
     }
@@ -120,6 +124,12 @@ impl Spot {
         // "531616" is 5316 with its end said twice.
         let stuttered = |long: &str, short: &str| long.len() >= 6 && long.starts_with(short) && short.ends_with(&long[short.len()..]);
         (a == b || stuttered(a, b) || stuttered(b, a)) && a.len().min(b.len()) >= 4 && !a.ends_with("00") && one_flat && (self.point.is_none() || o.point.is_none())
+    }
+
+    /// The same house number in one part of town, whatever was heard of the street.
+    pub fn same_number_around(&self, o: &Self) -> bool {
+        let number = self.number.as_ref().is_some_and(|n| n.len() >= 3 && !n.ends_with("00"));
+        number && self.number == o.number && self.point.zip(o.point).is_some_and(|(a, b)| metres(a, b) <= ELSEWHERE_M)
     }
 
     /// The map found one house for both, however the words differ. Two flats somebody named are still two.
@@ -232,7 +242,7 @@ mod tests {
             (spot("", "Georgia Avenue", "Colesville Road"), spot("", "Colesville", "Georgia"), Match::Same), (spot("", "Route 29", ""), spot("", "Route 28", ""), Match::Unknown),
             (spot("20511", "Cascade Police", ""), spot("10511", "Cascade Place", ""), Match::Different), (spot("20511", "Cascade", ""), spot("10511", "Cascade Place", ""), Match::Near),
             (Spot { guess: Some("gloster".into()), ..spot("15912", "Gloucester Road", "") }, spot("5912", "Gloster Rd", ""), Match::Near), (spot("863", "Fenton", ""), spot("963", "Fenton", ""), Match::Different),
-            (spot("", "", ""), spot("8630", "Fenton", ""), Match::Unknown),
+            (spot("", "", ""), spot("8630", "Fenton", ""), Match::Unknown), (spot("305", "Fenton", ""), spot("3005", "Fenton", ""), Match::Near), (spot("305", "Fenton", ""), spot("3105", "Fenton", ""), Match::Different),
         ] {
             assert_eq!(a.compare(&b), want, "{a:?} {b:?}");
         }

@@ -8,7 +8,7 @@ use crate::places::{self, Said};
 use crate::plane::{self, Pt};
 use crate::store::{Index, Road, Store};
 use crate::street::{self, Name};
-use crate::{grid, words};
+use crate::{grid, sound, words};
 use anyhow::Result;
 use regex::Regex;
 use sm_core::{GeoMethod, LocationMention, Placement, PlacementAlt, Service};
@@ -78,6 +78,16 @@ const RUN_TOGETHER: f64 = 0.93;
 const SHORT_STREET_M: f64 = 600.0;
 /// A street's numbers say something about a missing one only when there are a few of them.
 const ENOUGH_NUMBERS: i64 = 4;
+
+/// So few roads of a type in the area that the type narrows a name down, how far the two names must agree, and how sure that is.
+const FEW_OF_A_KIND: usize = 24;
+const SAME_START: usize = 3;
+const LONG_ENOUGH: usize = 6;
+/// Types that say nothing about the name, even in a small county with few of them.
+const COMMON: &[&str] = &["st", "rd", "dr", "ln", "ave", "blvd", "ct", "cir", "pl", "way", "ter", "trl", "pkwy", "hwy", "loop"];
+const ROUGHLY: f32 = 0.5;
+const CLEARLY: f32 = 0.12;
+const ONLY_OF_ITS_KIND: f64 = 0.84;
 
 static EXIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bexit\s+(?:number\s+)?([a-z0-9 -]+)").expect("regex"));
 
@@ -186,6 +196,7 @@ impl<'a> Resolver<'a> {
             }
             found.push(Match { road, like: t, why, other: false, alias_of: None });
         }
+        found.extend(self.only_of_its_kind(said, &names[0], &found));
         // "Copper Ridge Road" where the only Copper Ridge is a Drive: the name is what was heard, the type is easily mixed up.
         let core = names[0].street.core.as_str();
         let same: Vec<usize> = (0..found.len()).filter(|&i| found[i].road.name.street.core == core).collect();
@@ -261,6 +272,27 @@ impl<'a> Resolver<'a> {
             out.retain(|o| o.1 < 25.0);
         }
         Ok(out.into_iter().map(|o| (o.0, o.1)).collect())
+    }
+
+    /// "Marigold Pike" for Marlgate Pike: there are hundreds of roads and drives but only a handful of pikes, so the type itself says which
+    /// name was meant when just one of them begins the same and sounds roughly like it.
+    fn only_of_its_kind(&self, said: &str, name: &Name, found: &[Match]) -> Option<Match<'a>> {
+        let (kind, core) = (name.street.kind, name.street.core.as_str());
+        if kind.is_empty() || COMMON.contains(&kind) || found.iter().any(|m| m.like >= EXACT || m.road.name.street.kind == kind && m.like >= ONLY_OF_ITS_KIND) {
+            return None;
+        }
+        let all: Vec<&Road> = self.ix.roads.iter().filter(|r| r.name.street.kind == kind).collect();
+        if all.len() > FEW_OF_A_KIND {
+            return None;
+        }
+        let begin = core.get(..SAME_START).filter(|_| core.len() >= LONG_ENOUGH)?;
+        let mut alike: Vec<(f32, &Road)> = all.into_iter().filter(|r| r.name.street.core.starts_with(begin)).map(|r| (sound::roughly(&name.sound, &r.name.sound), r)).filter(|x| x.0 >= ROUGHLY).collect();
+        alike.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (best, road) = *alike.first()?;
+        if alike.iter().any(|(like, r)| best - like < CLEARLY && r.name.street.core != road.name.street.core) {
+            return None;
+        }
+        Some(Match { road, like: ONLY_OF_ITS_KIND, why: format!("{} is the only one of that type that sounds like “{}”", road.label, said.trim()), other: false, alias_of: None })
     }
 
     fn numbered(&self, m: &LocationMention, n: i64, streets: &[Match]) -> Result<Vec<Cand>> {

@@ -52,6 +52,7 @@ Filename: "{app}\scanner-map.exe"; Parameters: "service remove"; RunOnceId: "ser
 [UninstallDelete]
 Type: files; Name: "{app}\Open Scanner Map.url"
 Type: files; Name: "{app}\scanner-map.old"
+Type: files; Name: "{app}\scanner-map.old-*"
 Type: files; Name: "{app}\scanner-map.failed"
 
 [Code]

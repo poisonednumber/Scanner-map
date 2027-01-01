@@ -155,17 +155,7 @@ impl Updater {
         tokio::task::spawn_blocking(move || db.backup_to(&copy)).await??;
 
         progress("Installing", Some(0.98));
-        let old = old_exe(&self.0.exe);
-        let _ = std::fs::remove_file(&old);
-        let pending = Pending { from: current().to_string(), to: to.to_string(), backup, at: now_ms() };
-        std::fs::write(pending_file(data_dir), serde_json::to_vec_pretty(&pending)?)?;
-        // A running program can be renamed on every system, just not overwritten.
-        std::fs::rename(&self.0.exe, &old).context("couldn't move the current version aside")?;
-        if let Err(e) = std::fs::rename(&staged, &self.0.exe) {
-            std::fs::rename(&old, &self.0.exe).context("couldn't put the current version back")?;
-            let _ = std::fs::remove_file(pending_file(data_dir));
-            return Err(e).context("couldn't put the new version in place");
-        }
+        swap(data_dir, &self.0.exe, &staged, &Pending { from: current().to_string(), to: to.to_string(), backup, at: now_ms() })?;
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }
@@ -309,8 +299,71 @@ pub struct Pending {
 pub fn pending_file(data_dir: &Path) -> PathBuf {
     data_dir.join("update-pending.json")
 }
+/// An update that hasn't proven itself yet.
+#[derive(PartialEq)]
+pub struct Trial(Vec<u8>);
+impl Trial {
+    pub fn now(data_dir: &Path) -> Option<Self> {
+        std::fs::read(pending_file(data_dir)).ok().map(Self)
+    }
+    /// Whether this very update is still unproven. One it has installed since is the next one's trial.
+    pub fn goes_on(&self, data_dir: &Path) -> bool {
+        Self::now(data_dir).is_some_and(|t| t == *self)
+    }
+}
 fn old_exe(exe: &Path) -> PathBuf {
     exe.with_extension("old")
+}
+/// Why the version before this one is back, for the program to log: the launcher has no log of its own.
+fn undone_file(data_dir: &Path) -> PathBuf {
+    data_dir.join("update-undone.json")
+}
+fn swap(data_dir: &Path, exe: &Path, staged: &Path, pending: &Pending) -> Result<()> {
+    std::fs::write(pending_file(data_dir), serde_json::to_vec_pretty(pending)?)?;
+    let done = exchange(exe, staged);
+    if done.is_err() {
+        // Left behind, it would make a later crash look like an update that doesn't work.
+        let _ = std::fs::remove_file(pending_file(data_dir));
+    }
+    done
+}
+fn exchange(exe: &Path, staged: &Path) -> Result<()> {
+    let old = old_exe(exe);
+    // A running program can be renamed on every system, just not overwritten or, on Windows, deleted. After an
+    // earlier update, the launcher is still running from the old one.
+    if std::fs::remove_file(&old).is_err() && old.exists() {
+        std::fs::rename(&old, exe.with_extension(format!("old-{}", now_ms()))).context("couldn't move the version before this one aside")?;
+    }
+    std::fs::rename(exe, &old).context("couldn't move the current version aside")?;
+    if let Err(e) = std::fs::rename(staged, exe) {
+        std::fs::rename(&old, exe).context("couldn't put the current version back")?;
+        return Err(e).context("couldn't put the new version in place");
+    }
+    Ok(())
+}
+/// Clears up after earlier updates. Called once as the program starts.
+pub fn tidy(data_dir: &Path) {
+    if let Ok(exe) = exe_path() {
+        tidy_beside(data_dir, &exe, &current().to_string());
+    }
+}
+fn tidy_beside(data_dir: &Path, exe: &Path, now: &str) {
+    let read = |p: &Path| std::fs::read(p).ok().and_then(|b| serde_json::from_slice::<Pending>(&b).ok());
+    if let Some(p) = read(&undone_file(data_dir)) {
+        tracing::warn!("The update to {} didn't work, so {} is back", p.to, p.from);
+        let _ = std::fs::remove_file(undone_file(data_dir));
+    }
+    // For an update that was cut off before the new version was in place, there's nothing to go back from.
+    if read(&pending_file(data_dir)).is_some_and(|p| p.to != now) {
+        let _ = std::fs::remove_file(pending_file(data_dir));
+    }
+    let Some((folder, name)) = exe.parent().zip(exe.file_stem().and_then(|n| n.to_str())) else { return };
+    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        if e.file_name().to_str().is_some_and(|n| n.starts_with(&format!("{name}.old-"))) {
+            // Fails while it's still running; the next start tries again.
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 /// The new version works: keep it.
 pub fn confirm(data_dir: &Path) {
@@ -340,7 +393,7 @@ pub fn rollback(data_dir: &Path, exe: &Path) -> Result<Pending> {
         }
         std::fs::copy(&pending.backup, &db)?;
     }
-    std::fs::remove_file(pending_file(data_dir))?;
+    std::fs::rename(pending_file(data_dir), undone_file(data_dir))?;
     Ok(pending)
 }
 fn schema(db: &Path) -> Result<i64> {
@@ -434,6 +487,62 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
         assert_eq!(schema(&data.join("scanner-map.db")).unwrap(), 1);
         assert_eq!(schema(&data.join("scanner-map.after-3.1.0.db")).unwrap(), 2);
+        assert!(!pending_file(data).exists() && undone_file(data).exists());
+        tidy_beside(data, &exe, "3.0.0");
+        assert!(!undone_file(data).exists(), "said once");
+    }
+
+    fn pending(to: &str) -> Pending {
+        Pending { from: "3.0.0".into(), to: to.into(), backup: PathBuf::new(), at: 0 }
+    }
+
+    /// The launcher still runs from the version before the one being replaced.
+    #[test]
+    fn a_second_update_gets_past_an_old_program_that_is_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, exe) = (dir.path(), dir.path().join("scanner-map.exe"));
+        let staged = exe.with_extension("new");
+        std::fs::write(&exe, "two").unwrap();
+        std::fs::write(&staged, "three").unwrap();
+        // Something that can be renamed but not deleted as a file, on every system.
+        std::fs::create_dir(old_exe(&exe)).unwrap();
+        swap(data, &exe, &staged, &pending("3.2.0")).unwrap();
+        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+        assert_eq!((text(&exe).as_str(), text(&old_exe(&exe)).as_str()), ("three", "two"));
+        assert!(pending_file(data).exists());
+    }
+
+    #[test]
+    fn installing_the_next_update_is_not_failing_the_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let write = |to: &str| std::fs::write(pending_file(data), serde_json::to_string(&pending(to)).unwrap()).unwrap();
+        assert!(Trial::now(data).is_none());
+        write("3.0.1");
+        let trial = Trial::now(data).unwrap();
+        assert!(trial.goes_on(data));
+        confirm(data);
+        assert!(!trial.goes_on(data));
+        write("3.0.2");
+        assert!(!trial.goes_on(data), "3.0.1 worked, and put 3.0.2 in place");
+    }
+
+    #[test]
+    fn an_update_that_fails_or_is_cut_off_leaves_no_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, exe) = (dir.path(), dir.path().join("scanner-map.exe"));
+        std::fs::write(&exe, "two").unwrap();
+        assert!(swap(data, &exe, &exe.with_extension("new"), &pending("3.2.0")).is_err());
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "two");
         assert!(!pending_file(data).exists());
+
+        let mark = || std::fs::write(pending_file(data), serde_json::to_vec(&pending("3.2.0")).unwrap()).unwrap();
+        mark();
+        std::fs::write(exe.with_extension("old-5"), "zero").unwrap();
+        tidy_beside(data, &exe, "3.1.0");
+        assert!(!pending_file(data).exists() && !exe.with_extension("old-5").exists() && exe.exists());
+        mark();
+        tidy_beside(data, &exe, "3.2.0");
+        assert!(pending_file(data).exists(), "this is the new one, still to prove itself");
     }
 }

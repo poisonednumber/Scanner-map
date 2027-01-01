@@ -192,6 +192,11 @@ fn streets(t: &Text, units: &[Found]) -> Vec<Way> {
             i = to;
             continue;
         }
+        if let Some(to) = mlk(t, i) {
+            out.push(Way { from: i, to });
+            i = to;
+            continue;
+        }
         // "River Road": but "Hill Road" must end at Road, so a type followed by another type waits.
         let is_kind = kind_of(t.low(i)).is_some() && !t.toks[i].hyphen && !(t.toks[i].stop == 0 && kind_of(t.low(i + 1)).is_some() && t.toks.get(i + 1).is_some_and(|n| n.cap || !EVERYDAY.contains(&n.low.as_str())));
         if is_kind && let Some((mut from, to)) = street_ending(t, i, units) {
@@ -205,6 +210,16 @@ fn streets(t: &Text, units: &[Found]) -> Vec<Way> {
         i += 1;
     }
     out
+}
+
+/// "MLK", "MLK Junior Highway": the one street everybody calls by its letters.
+fn mlk(t: &Text, i: usize) -> Option<usize> {
+    if t.low(i) != "mlk" || !t.toks[i].cap {
+        return None;
+    }
+    let next = |to: usize, is: &dyn Fn(&str) -> bool| to + usize::from(t.toks[to - 1].stop == 0 && is(t.low(to)));
+    let to = next(i + 1, &|w| matches!(w, "jr" | "junior"));
+    Some(next(to, &|w| kind_of(w).is_some()))
 }
 
 /// A capitalised name without a type: "8630 Fenton", "Georgia and Colesville".
@@ -238,7 +253,7 @@ fn city_after(t: &Text, i: usize, area: &str) -> Option<(String, usize)> {
 }
 
 /// Reads backwards for the number before a street: (digits, start, is block).
-fn number_before(t: &Text, street: usize) -> Option<(String, usize, bool)> {
+fn number_before(t: &Text, street: usize, units: &[Found]) -> Option<(String, usize, bool)> {
     let mut end = street;
     let mut block = false;
     if end >= 1 && t.low(end - 1) == "of" {
@@ -251,7 +266,9 @@ fn number_before(t: &Text, street: usize) -> Option<(String, usize, bool)> {
         end = street;
     }
     let mut from = end;
-    while from > 0 && t.is_number(from - 1) && (from == end || t.toks[from - 1].stop == 0) {
+    // "Charlie 4 8600 block of Hartford Road": the 4 is the crew's.
+    let is_crew = |k: usize| units.iter().any(|u| (u.from..u.to).contains(&k));
+    while from > 0 && t.is_number(from - 1) && (from == end || t.toks[from - 1].stop == 0 && !is_crew(from - 1)) {
         from -= 1;
     }
     // Whatever is left of a longer run ("Medic 25 8630") is cut by trying shorter tails first from the left.
@@ -283,10 +300,10 @@ fn first_word(t: &Text, street: usize) -> Option<(String, usize)> {
 }
 
 /// Where the two streets from `i` on are said again as a pair.
-fn read_twice(t: &Text, ways: &[Way], i: usize) -> Option<usize> {
+fn read_twice(t: &Text, ways: &[Way], i: usize, units: &[Found]) -> Option<usize> {
     const NEAR: usize = 6;
     let same = |a: &Way, b: &Way| t.words(a.from, a.to) == t.words(b.from, b.to);
-    let pair = |k: usize| ways.get(k + 1).is_some_and(|b| b.from == ways[k].to && number_before(t, ways[k].from).is_none());
+    let pair = |k: usize| ways.get(k + 1).is_some_and(|b| b.from == ways[k].to && number_before(t, ways[k].from, units).is_none());
     (i + 2..ways.len()).take(NEAR).find(|j| pair(i) && pair(*j) && same(&ways[i], &ways[*j]) && same(&ways[i + 1], &ways[j + 1]) && !same(&ways[i], &ways[i + 1]))
 }
 
@@ -313,7 +330,7 @@ pub fn find(t: &Text, units: &[Found], area: &str) -> Vec<Spot> {
         }
         let mut m = LocationMention { street: Some(name(w.from, w.to)), ..Default::default() };
         let (mut from, mut to) = (w.from, w.to);
-        if let Some((n, at, block)) = number_before(t, w.from).filter(|(_, at, _)| !units.iter().any(|u| (u.from..u.to).contains(at))) {
+        if let Some((n, at, block)) = number_before(t, w.from, units).filter(|(_, at, _)| !units.iter().any(|u| (u.from..u.to).contains(at))) {
             m.house_number = Some(n);
             m.is_block = block;
             from = at;
@@ -355,14 +372,14 @@ pub fn find(t: &Text, units: &[Found], area: &str) -> Vec<Spot> {
         // A lone "Beltway" is too often something else that was misheard.
         let follows = |k: usize| (is_highway && has_no_number && t.low(w.from) != "beltway" && k == w.to && t.toks[k - 1].stop == 1 && ways.iter().any(|x| x.from == k && matches!(t.toks[x.to - 1].stop, 1 | 2))).then_some(k);
         // "63rd Avenue, Hartford Road. 63rd Avenue, Hartford Road.": a crossing, read twice.
-        if m.house_number.is_none() && to == w.to && let Some(j) = read_twice(t, &ways, i) {
+        if m.house_number.is_none() && to == w.to && let Some(j) = read_twice(t, &ways, i, units) {
             m.cross_streets.push(name(ways[i + 1].from, ways[i + 1].to));
             used[i + 1..j + 2].fill(true);
             to = ways[i + 1].to;
         }
         while let Some(next) = joins(to).or_else(|| in_street.filter(|_| to == w.to)).or_else(|| beside(to)).or_else(|| follows(to)).or_else(|| heads(t, to).then(|| joins(to + 1)).flatten()) {
             let next = next + usize::from(t.low(next) == "the");
-            if let Some(j) = (0..ways.len()).find(|j| !used[*j] && ways[*j].from == next && number_before(t, ways[*j].from).is_none()) {
+            if let Some(j) = (0..ways.len()).find(|j| !used[*j] && ways[*j].from == next && number_before(t, ways[*j].from, units).is_none()) {
                 m.cross_streets.push(name(ways[j].from, ways[j].to));
                 used[j] = true;
                 to = ways[j].to;
@@ -443,7 +460,7 @@ fn bare_addresses(t: &Text, units: &[Found], area: &str, out: &mut Vec<Spot>) {
             continue;
         }
         let start_of_name = if t.low(i) == "block" { i + 1 + usize::from(t.low(i + 1) == "of") } else { i };
-        let Some((n, from, block)) = number_before(t, start_of_name) else { continue };
+        let Some((n, from, block)) = number_before(t, start_of_name, units) else { continue };
         // "Box Area 201, Hartford": the number is the district's.
         let is_district = from > 1 && t.low(from - 1) == "area" && t.low(from - 2) == "box";
         if n.len() < 3 || is_district || units.iter().any(|u| (u.from..u.to).contains(&(i - 1))) {

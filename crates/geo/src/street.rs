@@ -138,6 +138,13 @@ impl Street {
             kind = k;
             w.pop();
         }
+        // Said as "MLK", and mapped with and without the "Jr".
+        if w[0] == "mlk" {
+            w.splice(..1, ["martin", "luther", "king"].map(String::from));
+        }
+        if w.len() == 4 && w.starts_with(&["martin".into(), "luther".into(), "king".into()]) && matches!(w[3].as_str(), "jr" | "junior") {
+            w.pop();
+        }
         // "16 Street" is 16th Street.
         if !kind.is_empty() && let [only] = &mut w[..] && let Ok(n) = only.parse::<u32>() {
             *only = words::suffixed(n);
@@ -250,6 +257,8 @@ mod tests {
         assert_eq!(p("Sixteenth Street Northwest"), ("16th".into(), "st", "nw"));
         assert_eq!(p("Democracy Bullevard"), ("democracy".into(), "blvd", ""));
         assert_eq!(p("16 Street"), ("16th".into(), "st", ""));
+        assert_eq!(p("MLK"), ("martin luther king".into(), "", ""));
+        assert_eq!(p("MLK Junior Highway"), p("Martin Luther King Jr Hwy"));
         assert_eq!(p("North Avenue"), ("north".into(), "ave", ""));
         assert_eq!(p("Blue Valley Dr"), ("blue valley".into(), "dr", ""));
         assert_eq!(p("The Parkway"), ("parkway".into(), "", ""));

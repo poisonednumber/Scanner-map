@@ -20,6 +20,9 @@ const QUIET: i64 = 10 * MINUTE;
 /// Two listings of one event are opened about the same time and close together.
 const OPENED_WITHIN: i64 = 30 * MINUTE;
 const NEAR_M: f64 = 600.0;
+/// Two addresses the map is sure of are two events when they are this far apart.
+const APART_M: f64 = 1500.0;
+const EXACT_M: f64 = 100.0;
 /// Read out again this soon, a place the map could only guess at says nothing about how far apart they are.
 const GUESSED_WITHIN: i64 = 10 * MINUTE;
 /// A pair is looked at again when more was said, this often at most.
@@ -48,6 +51,8 @@ struct Told {
     open: Open,
     locked: Vec<String>,
     story: String,
+    /// The calls that opened it. Several when others were merged into it.
+    opened_by: Vec<i64>,
 }
 impl Told {
     fn is_by_hand(&self, field: &str) -> bool {
@@ -73,6 +78,18 @@ fn story(c: &Connection, o: &Open, now: i64) -> Result<String> {
         out.push_str(&format!("\n[#{}] {} min ago, {}: {said}", call.id, ago(call.started_at), call.tg_label));
     }
     Ok(out)
+}
+
+/// One call named both, each with a place of its own, or the map knows two addresses in different parts of town. Crews have much to say
+/// about the next call while they are at the first, and read side by side the two look like one.
+fn are_apart(a: &Told, b: &Told) -> bool {
+    let (x, y) = (&a.open.memory.spot, &b.open.memory.spot);
+    if x.misheard(y) || x.slip_of(y) || x.same_door(y) || x.same_name(y) {
+        return false;
+    }
+    let is_exact = |s: &crate::place::Spot| s.number.is_some() && s.radius_m <= EXACT_M;
+    let far = x.number != y.number && is_exact(x) && is_exact(y) && x.point.zip(y.point).is_some_and(|(p, q)| metres(p, q) > APART_M);
+    far || a.opened_by.iter().any(|c| b.opened_by.contains(c))
 }
 
 /// Worth asking whether these two are one. Nothing here decides it.
@@ -105,7 +122,8 @@ impl Cad {
         let all: Vec<Told> = self.0.db.read_async(move |c| {
             matching::open(c)?.into_iter().map(|open| {
                 let locked: String = c.query_row("SELECT locked FROM incidents WHERE id=?1", [open.incident.id], |r| r.get(0))?;
-                Ok(Told { story: story(c, &open, now)?, locked: serde_json::from_str(&locked).unwrap_or_default(), open })
+                let opened_by = c.prepare_cached("SELECT call_id FROM incident_events WHERE incident_id=?1 AND kind='opened' AND call_id IS NOT NULL")?.query_map([open.incident.id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                Ok(Told { opened_by, story: story(c, &open, now)?, locked: serde_json::from_str(&locked).unwrap_or_default(), open })
             }).collect()
         }).await?;
         let mut asked = self.0.asked.lock().await;
@@ -197,7 +215,7 @@ impl Cad {
                 let (i, j) = (&a.open.incident, &b.open.incident);
                 let (calls, looks) = asked.pairs.get(&(i.id, j.id)).copied().unwrap_or_default();
                 let is_known = a.open.memory.same == Some(j.id) || b.open.memory.same == Some(i.id);
-                if !is_known && looks < PAIR_LOOKS && i.call_count + j.call_count != calls && could_be_one(&a.open, &b.open) {
+                if !is_known && looks < PAIR_LOOKS && i.call_count + j.call_count != calls && could_be_one(&a.open, &b.open) && !are_apart(a, b) {
                     due.push((a, b, looks));
                 }
             }

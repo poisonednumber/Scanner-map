@@ -36,6 +36,9 @@ const ROADS: &[(i64, &str, f64, f64, &[i64])] = &[
     (16, "Harborside Head Hwy", 39.260, -77.200, &[7332]),
     (22, "Lanternhouse Road", 39.350, -77.100, &[19310]),
     (23, "Lantern House Rd", 39.3525, -77.100, &[19310]),
+    (31, "Tarlborough Pike", 39.270, -77.270, &[5507]),
+    (32, "Tarble Ct", 39.210, -77.110, &[12, 14]),
+    (33, "Martin Luther King Jr Hwy", 39.230, -77.230, &[4417]),
 ];
 /// Streets without mapped buildings, where only the numbers from one end to the other are known. (road, side, from, to)
 const RANGES: &[(i64, i64, i64, i64)] = &[(14, 0, 20700, 20798), (14, 1, 20701, 20799), (15, 0, 19700, 19898), (15, 1, 19701, 19899)];
@@ -247,6 +250,23 @@ async fn a_street_listed_twice_is_no_rival_of_itself() {
     let (_dir, geo) = town();
     let p = ask(&geo, "19310", "Lanternhouse Road", None, vec![]).await.unwrap();
     assert!(p.label == "19310 Lanternhouse Road" && p.confidence > 0.9, "{p:?}");
+}
+
+/// A handful of roads are pikes, so the type says which name was meant.
+#[tokio::test]
+async fn the_only_pike_that_sounds_like_it() {
+    let (_dir, geo) = town();
+    assert_eq!(pin(ask(&geo, "5507", "Tarble Pike", None, vec![]).await).as_deref(), Some("5507 Tarlborough Pike"));
+    assert_eq!(pin(ask(&geo, "5507", "Zumbel Pike", None, vec![]).await), None, "sounds like none");
+    assert_eq!(pin(ask(&geo, "12", "Tarble Court", None, vec![]).await).as_deref(), Some("12 Tarble Ct"));
+}
+
+#[tokio::test]
+async fn a_street_known_by_its_letters() {
+    let (_dir, geo) = town();
+    for said in ["MLK", "MLK Junior Highway", "Martin Luther King Highway"] {
+        assert_eq!(pin(ask(&geo, "4417", said, None, vec![]).await).as_deref(), Some("4417 Martin Luther King Jr Hwy"), "{said}");
+    }
 }
 
 #[tokio::test]

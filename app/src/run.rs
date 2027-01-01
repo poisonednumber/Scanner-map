@@ -14,6 +14,7 @@ pub async fn run(o: Options) -> Result<()> {
     sm_discord::choose_encryption(); // before a recorder is connected to, or Discord
     std::fs::create_dir_all(&o.data).with_context(|| format!("can't create {}", o.data.display()))?;
     let logs = logging::start(&o.data)?;
+    update::tidy(&o.data);
     let restarting = match serve(&o, logs).await {
         Ok(r) => r,
         Err(e) => {

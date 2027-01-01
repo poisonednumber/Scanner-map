@@ -192,7 +192,9 @@ fn units(v: &Value, said: &Said) -> Vec<UnitMention> {
         // The rules' spelling, so one unit has one name; other names only if every word was said and it has a number.
         let name = rules::unit_names(&name).into_iter().next().unwrap_or(name);
         let has_number = name.bytes().any(|b| b.is_ascii_digit());
-        let ok = has_number && is_unit(&name) && !rules::plates::holds(&said.text, &name) && !is_channel(&name, said) && name.len() <= 40 && tokens(&name).iter().all(|w| said.words.contains(w) || said.words.contains(&format!("{w}s")) || said.number(w) || w.bytes().all(|b| b.is_ascii_digit()) && spelled(w, said));
+        // "Unit 304" may be a flat, and the rules know by the words around it.
+        let is_door = name.starts_with("Unit ") && !rules::unit_names(&said.text).contains(&name);
+        let ok = has_number && !is_door && is_unit(&name) && !rules::plates::holds(&said.text, &name) && !is_channel(&name, said) && name.len() <= 40 && tokens(&name).iter().all(|w| said.words.contains(w) || said.words.contains(&format!("{w}s")) || said.number(w) || w.bytes().all(|b| b.is_ascii_digit()) && spelled(w, said));
         let status = text(u, "status").and_then(|s| UnitStatus::parse(&s)).and_then(|s| if s == UnitStatus::EnRoute { on_the_way(said) } else { Some(s) })
             // The ones named beside "all other units can return" are those who stay.
             .filter(|s| *s != UnitStatus::Available || !said.frees_others);
@@ -247,7 +249,7 @@ fn sentence_case(kind: &str) -> String {
 
 /// "Drug", "Two vehicles", "9i", "Bowl alarm": words out of the text that don't say what happened.
 fn says_nothing(kind: &str) -> bool {
-    const PLAIN: &[&str] = &["one", "two", "three", "four", "vehicle", "vehicles", "car", "cars", "trouble", "problem", "call", "male", "female", "person", "subject", "drug", "drugs", "light", "electric", "red", "with", "a", "an", "the"];
+    const PLAIN: &[&str] = &["one", "two", "three", "four", "vehicle", "vehicles", "car", "cars", "trouble", "problem", "call", "number", "male", "female", "juvenile", "juveniles", "suspect", "person", "subject", "drug", "drugs", "light", "electric", "red", "with", "a", "an", "the"];
     const ALONE: &[&str] = &["ems", "med", "start", "step", "check", "assist", "report", "residence", "citizen", "trucking"];
     let words = tokens(kind);
     let is_garbled = words.iter().all(|w| w.len() <= 3 && w.bytes().any(|b| b.is_ascii_digit()));
@@ -646,7 +648,7 @@ mod tests {
 
     #[test]
     fn words_out_of_the_text_are_no_kind_of_call() {
-        for kind in ["9i", "Two vehicles", "Trouble", "Drug", "Bowl alarm", "Red electric light", "Med", "Ems", "Start"] {
+        for kind in ["9i", "Number one male", "Juvenile", "Two vehicles", "Trouble", "Drug", "Bowl alarm", "Red electric light", "Med", "Ems", "Start"] {
             assert!(says_nothing(kind), "{kind}");
         }
         for kind in ["Fire alarm sounding", "Male on street with no clothes on", "Wellness check", "Loud party", "Citizen assist", "Forgery"] {

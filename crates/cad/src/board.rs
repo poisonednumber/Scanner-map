@@ -136,7 +136,7 @@ impl<'a> Board<'a> {
             params![f.at, kind, ex.category.as_deref().unwrap_or("other"), priority.as_str(), f.service.as_str(), address, f.pinned.as_ref().map(|p| p.lat), f.pinned.as_ref().map(|p| p.lon), f.placement.as_ref().map(serde_json::to_string).transpose()?, ex.summary],
         )?;
         let id = self.tx.last_insert_rowid();
-        let mut m = Memory { spot: f.spot.clone(), sent_at: f.at, sent_on: (f.system, f.tgid), ..Default::default() };
+        let mut m = Memory { spot: f.spot.clone(), sent_at: f.at, sent_on: (f.system, f.tgid), told_at: f.at, ..Default::default() };
         m.touch(f, ex, |_| true);
         m.given = f.given.as_ref().map(|g| g.0);
         self.remember(id, &m)?;
@@ -156,6 +156,9 @@ impl<'a> Board<'a> {
             self.note(id, f.at, "note", format!("{name} sends units too"), Some(f.call))?;
         }
         let old_news = matching::moved_on(&i, &m, f, ex);
+        if !old_news && matching::is_told(&i, &m, f, ex) {
+            m.told_at = m.told_at.max(f.at);
+        }
         m.touch(f, ex, |unit| i.units.iter().any(|u| u.unit_id == unit));
         if !old_news && i.units.is_empty() && i.service == Service::Police {
             let says = |s: fn(UnitStatus) -> bool| ex.units.iter().any(|u| u.status.is_some_and(s));

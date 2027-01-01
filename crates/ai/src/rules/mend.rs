@@ -86,7 +86,7 @@ static UNIT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:Ambulance|Engine|Parame
 /// starts like "ambulance" is one, but for those that are words people do say before a number.
 pub fn crews(said: &str) -> Cow<'_, str> {
     const WORDS: &[&str] = &["american", "amtrak", "amoco", "amherst", "amber", "amy", "amen", "amanda", "among", "amid", "amazon", "amelia", "ambassador", "ambulance", "ambulances", "ambulatory"];
-    static CREW: LazyLock<Regex> = LazyLock::new(|| re(r"(\b\d{4,5} )?\b(?:(Am[a-z']{2,10}|Annual|Anvil|Antelope|Anneville|Analyst|Angulan(?:ce)?|Anilance|Abulance|Avalon)|(Matic|Madic|Madx|Medec|Medric|Medican|Medick)) (\d{3})([A-Z]?(?:[,.?]|$| (?:and|is|on|to|in|respond|proceed)))"));
+    static CREW: LazyLock<Regex> = LazyLock::new(|| re(r"(\b\d{4,5} )?\b(?:(A[Mm][A-Za-z']{2,10}|Emblem|Annual|Anvil|Antelope|Anneville|Analyst|Angulan(?:ce)?|Anilance|Abulance|Avalon)|(Matic|Madic|Madx|Medec|Medric|Medican|Medick)) (\d{3})([A-Z]?(?:[,.?]|$| (?:and|is|on|to|in|respond|proceed)))"));
     CREW.replace_all(said, |c: &Captures| {
         // "2600 Amherst 704" is some address.
         if c.get(1).is_some() || c.get(2).is_some_and(|w| WORDS.contains(&w.as_str().to_lowercase().as_str())) {
@@ -98,6 +98,12 @@ pub fn crews(said: &str) -> Cow<'_, str> {
 
 pub fn mend(said: &str) -> Cow<'_, str> {
     static CUT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,3}), [Oo0](\d), ([A-Z][a-z])"));
+    // "9014Hartford Road": written without the space.
+    static GLUED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{3,5})([A-Z][a-z]{3,})"));
+    // "Engine 2, pursuit 7 Alpha 1": nobody chases a radio channel, it was "proceed".
+    static PROCEED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bpursuit(,? (?:on |to )?(?:talk ?group|\d{1,2},? ?(?:alpha|bravo|charlie|delta)\b|\d{3},? box))"));
+    // "1200 Hartford Road, Union 302, Cross Street": a flat.
+    static UNION: LazyLock<Regex> = LazyLock::new(|| re(r"\bUnion,? ((?:No\. ?|Number )?\d{1,4} ?[A-Z]?,? Cross)\b"));
     static THOUSANDS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(\d{1,2})000, (\d{3}), ([A-Za-z])"));
     // "136, 18, Hartford Lane, Cross Street" is 13618, unless the numbers are a box area.
     static HALVES: LazyLock<Regex> = LazyLock::new(|| re(r"(\b[Aa]rea,? )?\b(\d{2,3}), (\d{2}), ((?:[A-Z][a-z']+,? ){1,3}[Cc]ross [Ss]t)"));
@@ -140,6 +146,9 @@ pub fn mend(said: &str) -> Cow<'_, str> {
             out = Cow::Owned(s);
         }
     };
+    apply(&GLUED, &|c, _| format!("{} {}", &c[1], &c[2]));
+    apply(&PROCEED, &|c, _| format!("proceed{}", &c[1]));
+    apply(&UNION, &|c, _| format!("Unit {}", &c[1]));
     apply(&BOX, &|c, _| format!("Box Area {}", &c[1]));
     apply(&ANN, &|c, _| format!("{} and {}", &c[1], &c[2]));
     apply(&CORNER, &|c, _| if c[2] == c[3] || c[3].starts_with("Cross ") { c[0].to_string() } else { format!("{}{} and {}{}", &c[1], &c[2], &c[3], &c[4]) });

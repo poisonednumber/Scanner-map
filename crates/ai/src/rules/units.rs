@@ -63,6 +63,16 @@ fn unit_number(t: &Text, i: usize) -> Option<(String, usize)> {
 }
 
 pub fn find(t: &Text) -> Vec<Found> {
+    without_doors(t, with_doors(t))
+}
+
+/// "Unit 214, Building A", "Unit 214, Cross Street": a door, not a crew.
+pub fn without_doors(t: &Text, found: Vec<Found>) -> Vec<Found> {
+    found.into_iter().filter(|f| !(f.name.starts_with("Unit ") && is_door(t, f))).collect()
+}
+
+/// Doors too: whoever looks for addresses must know that "Unit 412, Hartford Street" isn't number 412.
+pub fn with_doors(t: &Text) -> Vec<Found> {
     let mut out: Vec<Found> = vec![];
     let mut i = 0;
     let channels = super::channel_ranges(t.src);
@@ -102,9 +112,31 @@ pub fn find(t: &Text) -> Vec<Found> {
     let crew = |f: &Found| CREWS.iter().any(|c| f.name.to_lowercase().split(' ').any(|w| w == *c));
     let is_sent = out.iter().any(crew) && t.toks.windows(2).any(|w| matches!((w[0].low.as_str(), w[1].low.as_str()), ("cross", _) | ("box", "area")));
     out.retain(|f| !(is_sent && f.name.split_once(' ').is_some_and(|(w, n)| matches!(w, "Alpha" | "Bravo" | "Charlie" | "Delta" | "Echo" | "Omega") && n.len() <= 2)));
-    // "Unit 214, Building A", "Unit 214, Cross Street": a door, not a crew.
-    out.retain(|f| !(f.name.starts_with("Unit ") && matches!(t.low(f.to), "cross" | "building" | "apartment" | "floor")));
     out
+}
+
+/// "6100 Hartford Road, 4E, Unit 412", "the caller in Unit 302": a door, not a crew. So is "units 10-7", which is a code.
+fn is_door(t: &Text, f: &Found) -> bool {
+    const BEFORE: usize = 8;
+    let after = t.low(f.to);
+    if matches!(after, "cross" | "building" | "apartment" | "floor") || f.name.starts_with("Unit 10-") {
+        return true;
+    }
+    if matches!(t.low(f.from), "units") || matches!(after, "responding" | "respond" | "en" | "enroute" | "clear" | "copy" | "direct" | "go") {
+        return false;
+    }
+    let before = |k: usize| k.checked_sub(1).map_or("", |b| t.low(b));
+    if matches!(before(f.from), "in" | "inside" | "from") {
+        return true;
+    }
+    // A number that no crew, channel or code goes by, with a name behind it.
+    (f.from.saturating_sub(BEFORE)..f.from).any(|k| {
+        let w = t.low(k);
+        let owner = before(k).trim_end_matches('s');
+        (3..=5).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_digit())
+            && !TYPES.contains(&owner) && !LETTERS.contains(&before(k)) && !matches!(owner, "box" | "area" | "group" | "signal" | "tag" | "at" | "time" | "post" | "route" | "case")
+            && !matches!(t.low(k + 1), "hour" | "hours" | "time" | "block")
+    })
 }
 
 /// "Fox 31, Fox 34, ...": departments have names of their own. Only when it opens the transmission, alone or in a row.
@@ -196,6 +228,15 @@ mod tests {
             ("June 4, copy.", vec![]),
             ("Exit 31, the ramp", vec![]),
             ("3380 S.W. B. Hartford, Unit 214, Building A, Cross St. Tillery Court", vec![]),
+            ("6100 Hartford Road, 4E, Unit 4124", vec![]),
+            ("15607 Hartford, Unit 304. Call the office", vec![]),
+            ("Adam 3, 3906 Hartford Drive, in Unit 402", vec!["Adam 3"]),
+            ("The caller in unit 207 heard it", vec![]),
+            ("Hold all units 10-7", vec![]),
+            ("Unit 102, Unit 102", vec!["Unit 102", "Unit 102"]),
+            ("Medic 715, Unit 12 go ahead", vec!["Medic 715", "Unit 12"]),
+            ("I think Hartford Unit 110 is on the call", vec!["Unit 110"]),
+            ("4200 Hartford, Unit 5 responding", vec!["Unit 5"]),
             ("Mike is at the station", vec![]),
             ("Baker 9, on a white Kia, George Henry 0317, and Henry 12 is with me", vec!["Baker 9", "Henry 12"]),
             ("Tag on a black, let's see, x ray William Frank 4418", vec![]),

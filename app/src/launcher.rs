@@ -32,12 +32,14 @@ pub fn run(o: &Options) -> Result<()> {
     let mut first = true;
     loop {
         let started = Instant::now();
-        let code = work(&exe, o, first && o.open_browser)?;
+        // Only the worker that starts after an update is on trial, not the one that installed it, which has run for days.
+        let trial = update::Trial::now(&o.data);
+        let code = work(&exe, o, first && o.open_browser, trial.as_ref())?;
         first = false;
         if STOPPING.load(Ordering::SeqCst) || code == Some(0) {
             return Ok(());
         }
-        if update::pending_file(&o.data).exists() && code != Some(RESTART) {
+        if trial.is_some_and(|t| t.goes_on(&o.data)) && code != Some(RESTART) {
             match update::rollback(&o.data, &exe) {
                 Ok(p) => say(&format!("Version {} didn't work, so {} is back.", p.to, p.from)),
                 Err(e) => bail!("the update didn't work and couldn't be undone: {e:#}"),
@@ -61,7 +63,7 @@ pub fn run(o: &Options) -> Result<()> {
 }
 
 /// Runs the worker to its end and returns its exit code.
-fn work(exe: &std::path::Path, o: &Options, open_browser: bool) -> Result<Option<i32>> {
+fn work(exe: &std::path::Path, o: &Options, open_browser: bool, trial: Option<&update::Trial>) -> Result<Option<i32>> {
     let mut c = Command::new(exe);
     c.arg("--data").arg(&o.data).stdin(Stdio::piped());
     if let Some(p) = o.port {
@@ -77,7 +79,7 @@ fn work(exe: &std::path::Path, o: &Options, open_browser: bool) -> Result<Option
     let mut child = match c.spawn() {
         Ok(c) => c,
         // The new version may not even start.
-        Err(_) if update::pending_file(&o.data).exists() => return Ok(None),
+        Err(_) if trial.is_some() => return Ok(None),
         Err(e) => return Err(e).context("couldn't start"),
     };
     let mut lifeline = child.stdin.take();
@@ -92,7 +94,7 @@ fn work(exe: &std::path::Path, o: &Options, open_browser: bool) -> Result<Option
             if stopping_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(25) {
                 child.kill()?;
             }
-        } else if started.elapsed() > PROVE_WITHIN && update::pending_file(&o.data).exists() {
+        } else if started.elapsed() > PROVE_WITHIN && trial.is_some_and(|t| t.goes_on(&o.data)) {
             child.kill()?;
         }
         std::thread::sleep(Duration::from_millis(200));
