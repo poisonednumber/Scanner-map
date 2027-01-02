@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 /// Somebody who can't get out by themself.
 pub const TRAPPED: &str = "Rescue, person trapped";
 
+pub const FIREWORKS: &str = "Fireworks";
+
 pub struct Kind {
     pub name: &'static str,
     pub category: &'static str,
@@ -88,6 +90,7 @@ const TABLE: &[Row] = &[
     (r"water main|flooding|burst pipe|broken pipe|water leak", "Water leak or flooding", "utility", P3, PublicWorks),
     (r"\bsigper\b|\binter(?:person|versus)\b|(?:sick|(?:alpha|bravo|charlie|omega|delta) (?:thick|six|6)) (?:person|subject|male|female)|\bvomiting\b|\bfever\b|general (?:illness|weakness)|abdominal pain|back pain|\bdizz|\bnausea|\bfainting|syncop|altered mental|high blood pressure|\bpain\b|injured (?:person|subject|male|female)|\binjury\b|medical (?:emergency|call|alarm|assist)|ill person|\bambulance (?:needed|requested)", "Sick or injured person", "medical", P3, Ems),
     (r"\bunknown emergency\b", "Unknown emergency", "medical", P2, Ems),
+    (r"\bfire ?works?\b", FIREWORKS, "disturbance", P3, Police),
     (r"explosion|bomb threat|suspicious device", "Explosion or bomb threat", "hazmat", P1, Fire),
     (r"\bfire(?: is| was)? (?:already |now )?out\b", "Fire, already out", "fire", P3, Fire),
     (r"elev\w+ malfunction|elevator (?:problem|alarm)|stuck elevator", "Elevator problem", "other", P4, Fire),
@@ -200,16 +203,33 @@ static STREET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ (?:Street|St|Av
 
 static CHASED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:dogs?|animals?|pit ?bulls?|coyotes?|hogs?)\b[^.]*\bchas(?:ing|ed)\b|\bchased by (?:a |an |the |two )?(?:\w+ )?(?:dogs?|animals?|pit ?bulls?)\b").expect("regex"));
 
+/// Fireworks that set something alight, lie about, or come up where somebody has a gun are told beside what happened, which is the kind.
+static ONLY_TOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:on fire|dumpsters?|trash|burn\w*|smok\w*|smolder\w*|flames?|extinguish\w*|causes?|caused|due to|triggered|car meet|guns?|handguns?|pistols?|rifles?|shotguns?|kni(?:fe|ves)|weapons?|armed|threat\w*)\b|\bfire ?works? (?:related|stands?|box(?:es)?|debris|incident)\b").expect("regex"));
+/// "Shooting off fireworks", "fireworks, they have been shooting off all evening": nobody has a gun.
+/// "Shooting in the air while fireworks are going off" may be one.
+fn shoots_fireworks(text: &str, hit: regex::Match) -> bool {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?: \w+){0,3}?) fire ?works?\b").expect("regex"));
+    static OFF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^ (?:(?:them|those|these|it) )?off\b").expect("regex"));
+    static ANY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bfire ?works?\b").expect("regex"));
+    let is_apart = |between: &str| between.split_whitespace().any(|w| matches!(w.to_lowercase().as_str(), "or" | "and" | "not" | "versus" | "vs" | "while" | "maybe" | "possibly" | "possible"));
+    let after = &text[hit.end()..];
+    matches!(hit.as_str().to_lowercase().as_str(), "shooting" | "been shot") && (NAMED.captures(after).is_some_and(|c| !is_apart(&c[1])) || OFF.is_match(after) && ANY.is_match(text))
+}
+
 /// Every kind described, in the order the table ranks them. Denied ones ("no fire") are left out.
 pub fn find(text: &str) -> Vec<Kind> {
     let mut out: Vec<Kind> = vec![];
     // "A loose dog chasing the reporter" is no police pursuit.
     let by_animal = CHASED.is_match(text) && !text.to_lowercase().contains("pursuit");
     for (re, (_, name, category, priority, service)) in KINDS.iter() {
-        let hit = re.find_iter(text).find(|m| !NOT.is_match(&text[..m.start()]) && !excluded(name, &text[m.end()..]) && (*category == "crash" || !STREET.is_match(&text[m.end()..])));
-        if hit.is_some() && !(by_animal && *name == "Pursuit") {
+        let hit = re.find_iter(text).find(|m| !NOT.is_match(&text[..m.start()]) && !excluded(name, &text[m.end()..]) && (*category == "crash" || !STREET.is_match(&text[m.end()..])) && !(*name == "Shooting" && shoots_fireworks(text, *m)));
+        if hit.is_some() && !(by_animal && *name == "Pursuit") && !(*name == FIREWORKS && ONLY_TOLD.is_match(text)) {
             out.push(Kind { name, category, priority: *priority, service: *service });
         }
+    }
+    // "Disturbance, fireworks" is how they are sent out.
+    if out.iter().any(|k| k.name == FIREWORKS) {
+        out.retain(|k| k.name != "Disturbance");
     }
     out
 }
@@ -261,6 +281,21 @@ mod tests {
         assert_eq!(first("Animal aggressive, there is a loose dog in the area chasing and barking at the reporter"), "Animal call");
         assert_eq!(first("Units chasing a white sedan on Main Street"), "Pursuit");
         assert_eq!(first("K9 unit in pursuit, dog is chasing him"), "Pursuit");
+    }
+
+    #[test]
+    fn fireworks_are_no_shooting() {
+        for (said, want) in [
+            ("It is going to be fireworks at 1200 Sample Point, the whole neighborhood, they have been shooting off all evening", FIREWORKS), ("30 people in the street shooting the fireworks into his yard", FIREWORKS), ("a neighbor having a party and shooting fireworks at each other", FIREWORKS),
+            ("fireworks have been shot off behind her house", FIREWORKS), ("Disturbance fireworks, 1200 Sample Drive", FIREWORKS), ("discharge fire works 1200 Sample Drive", FIREWORKS), ("Weapons disturbance, fireworks", "Weapons disturbance"),
+            ("a subject shooting in the air while fireworks going off", "Shooting"), ("shooting or fireworks, 1200 Sample Drive", "Shooting"), ("a shooting, caller thought it was fireworks", "Shooting"), ("fireworks or shots fired", "Shots fired"), ("male has been shot, fireworks in the area", "Shooting"),
+            ("dumpster fire, obvious cause fireworks", "Outside fire"), ("fireworks in a dumpster by building 17", ""), ("structure fire due to fireworks", "Structure fire"), ("waiting by the firework stand", ""), ("neighbor reported to use a gun against him because he was popping fireworks", ""), ("threatening them over the fireworks", ""), ("kids popping fireworks, injured person, burnt his throat", "Sick or injured person"),
+        ] {
+            assert_eq!(first(said), want, "{said}");
+        }
+        for ai in ["Fireworks call", "Disturbing fireworks", "Discharge fireworks"] {
+            assert_eq!(usual_name(ai).map_or("", |k| k.name), FIREWORKS, "{ai}");
+        }
     }
 
     #[test]

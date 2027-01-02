@@ -112,9 +112,12 @@ fn without_plate(name: String) -> Option<String> {
     (low[..start].iter().any(|w| w.bytes().any(|b| b.is_ascii_alphabetic()))).then_some(rest)
 }
 
-/// "You can place Tower 723 in service" names no Place, and "800 MHz" is no address.
+/// "You can place Tower 723 in service" names no Place, and "800 MHz" is no address. Nor is "hold me up on fireworks".
 fn is_talk(name: &str) -> bool {
     let all = tokens(name);
+    if matches!(all.iter().map(String::as_str).collect::<Vec<_>>()[..], ["fireworks" | "firework"]) {
+        return true;
+    }
     if matches!(all.last().map(String::as_str), Some("mhz" | "megahertz" | "khz")) {
         return true;
     }
@@ -148,11 +151,21 @@ fn is_stretch(m: &LocationMention, said: &Said) -> bool {
         .any(|(i, _)| { let ends = &said.list[i..(i + 10).min(said.list.len())]; is_in(a, ends) && is_in(b, ends) })
 }
 
+/// "1200 Sampleton fireworks": what it is about, read on from the street.
+fn without_fireworks(name: String) -> String {
+    match name.rsplit_once(' ') {
+        Some((rest, last)) if matches!(tokens(last)[..], [ref w] if w == "fireworks" || w == "firework") => rest.trim_end_matches([',', ' ']).to_string(),
+        _ => name,
+    }
+}
+
 fn location(v: &Value, said: &Said) -> Option<LocationMention> {
-    let mut street = text(v, "street").map(|s| bare_street(&s).to_string()).filter(|s| said.name(s) && !is_talk(s)).and_then(without_plate).map(|s| with_direction(s, said));
-    let mut place = text(v, "place").filter(|s| said.name(s) && !is_talk(s)).and_then(without_plate);
+    let mut street = text(v, "street").map(without_fireworks).map(|s| bare_street(&s).to_string()).filter(|s| said.name(s) && !is_talk(s)).and_then(without_plate).map(|s| with_direction(s, said));
+    let named = text(v, "place");
+    let mut place = named.clone().map(without_fireworks).filter(|s| said.name(s) && !is_talk(s)).and_then(without_plate);
+    let was_longer = place.is_some() && place != named && named.is_some_and(|n| n.to_lowercase().contains("firework"));
     // "8630" at the place "Village Square Terrace" is an address.
-    if street.is_none() && place.as_deref().and_then(|p| kind_of(tokens(p).last()?)).is_some() && text(v, "house_number").is_some() {
+    if street.is_none() && (was_longer || place.as_deref().and_then(|p| kind_of(tokens(p).last()?)).is_some()) && text(v, "house_number").is_some() {
         street = place.take();
     }
     let mut m = LocationMention {
@@ -374,6 +387,10 @@ fn join(ai: Extraction, r: Extraction, transcript: &str) -> Extraction {
             None if !locations.iter().any(|l| tokens(&u.name).iter().filter(|w| !w.bytes().all(|b| b.is_ascii_digit())).any(|w| tokens(&l.text).contains(w))) => units.push(u),
             None => {}
         }
+    }
+    // "Put me out at" sounds to a model like somebody who is done.
+    if r.is_new_dispatch && rules::puts_self_out(transcript) {
+        units.iter_mut().for_each(|u| u.status = Some(UnitStatus::OnScene));
     }
     // The model may see a dispatch the rules missed, but only one that says what and where, with nobody already reporting from it.
     let reporting = units.iter().any(|u| rules::is_speaker(u) || u.status.is_some_and(|s| s != UnitStatus::Dispatched));
@@ -673,5 +690,22 @@ mod tests {
     fn nonsense_answers_leave_the_rules() {
         let e = run("Medic 25, chest pain, 8630 Fenton Street.", json!({ "calls": "x" }));
         assert_eq!(e.incident_type.as_deref(), Some("Chest pain"));
+    }
+
+    #[test]
+    fn an_officer_put_out_on_fireworks_is_there() {
+        let said = "701 Sampleton, put me out at 1200 Elmwood for firework";
+        let r = rules::extract(&crate::ExtractRequest { transcript: said.into(), role: sm_core::TalkgroupRole::Dispatch, service: sm_core::Service::Police, ..Default::default() });
+        let call = json!({ "calls": [{ "new_dispatch": false, "type": "", "category": "", "priority": "p3", "locations": [{ "house_number": "1200", "street": "Elmwood" }, { "street": "firework" }], "units": [{ "name": "701 Sampleton", "status": "available" }], "outcome": "closed", "summary": "" }] });
+        let e = merge(&call, said, r);
+        assert_eq!((e.is_new_dispatch, e.incident_type.as_deref(), e.incident_status), (true, Some("Fireworks"), None));
+        assert_eq!(e.locations.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["1200 Elmwood"]);
+        assert!(e.units.iter().all(|u| u.status == Some(UnitStatus::OnScene)), "{:?}", e.units);
+        // The reason, read on from the street.
+        let said = "show me out 1200 sampleton fireworks";
+        let place = |v: Value| location(&v, &Said::new(said)).map(|l| l.text);
+        for v in [json!({ "house_number": "1200", "place": "sampleton fireworks" }), json!({ "house_number": "1200", "street": "sampleton fireworks" })] {
+            assert_eq!(place(v).as_deref(), Some("1200 sampleton"));
+        }
     }
 }

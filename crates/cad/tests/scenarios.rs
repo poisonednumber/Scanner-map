@@ -1316,3 +1316,36 @@ async fn the_neighbours_heard_the_number_or_the_street_differently() {
         assert_ne!(r.say_with(120, DISPATCH, CONSOLE, &format!("{theirs}, sick person, Medic 31, respond on 8 Alpha 1."), at(39.2)).await, Some(id));
     }
 }
+
+#[tokio::test]
+async fn a_second_page_by_street_name_joins_the_house_fire() {
+    let r = Radio::new(None);
+    let id = r.say(0, DISPATCH, CONSOLE, "Engine 19, Engine 23, house fire, 1200 Sample Ton Lane at Example Drive.").await.unwrap();
+    let street = |unit: &str, name: &str| Extraction {
+        is_incident_related: true, is_new_dispatch: true, incident_type: Some("Structure fire".into()), category: Some("fire".into()), priority: Some(Priority::P1), by: "ai".into(),
+        locations: vec![LocationMention { text: name.into(), street: Some(name.into()), ..Default::default() }], units: vec![UnitMention { name: unit.into(), status: Some(UnitStatus::Dispatched) }], ..Default::default()
+    };
+    assert_eq!(r.say_read(240, TAC, 700, "Engine 20, can you respond to the structure fire on Sampleton?", street("Engine 20", "Sampleton")).await, Some(id));
+    assert_eq!(r.incident(id).units.len(), 3);
+    // Another street is another fire.
+    assert_ne!(r.say_read(300, TAC, 700, "Engine 21, respond to the structure fire on Oakmont.", street("Engine 21", "Oakmont")).await, Some(id));
+}
+
+#[tokio::test]
+async fn an_officer_out_on_fireworks_is_on_the_board() {
+    for said in ["Charles 45, put me out at 51 University Boulevard for fireworks.", "Charles 45, show me out 51 University Boulevard, firework."] {
+        let r = Radio::new(None);
+        let id = r.say(0, POLICE, 700, said).await.expect(said);
+        let i = r.incident(id);
+        assert_eq!((i.incident_type.as_str(), i.priority, i.status, r.unit("C-45").status), ("Fireworks", Priority::P3, IncidentStatus::OnScene, UnitStatus::OnScene), "{said}");
+    }
+    let r = Radio::new(None);
+    // Sent there before, he only says that he has arrived.
+    let id = r.say(0, POLICE, CONSOLE, "Charles 45, disturbance fireworks, 51 University Boulevard.").await.unwrap();
+    assert_eq!(r.say(200, POLICE, 700, "Charles 45, put me out at 51 University Boulevard on the fireworks.").await, Some(id));
+    // No new one from somebody on the way, or out on something else.
+    for said in ["Charles 46, show me en route to the fireworks.", "Charles 46, put me out at 600 Hungerford Drive."] {
+        assert!(r.say(900, POLICE, 701, said).await.is_none_or(|x| x == id), "{said}");
+    }
+    assert_eq!(r.open().len(), 1);
+}
