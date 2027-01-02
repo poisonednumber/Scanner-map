@@ -164,6 +164,17 @@ impl Spot {
         of(self, o) || of(o, self)
     }
 
+    /// "The structure fire on Sampleton" beside 1200 "Sample Ton" Lane: one names only the street of the other's address.
+    /// Numbered roads are too long for that.
+    pub fn on_its_street(&self, o: &Self) -> bool {
+        const LONG: usize = 5;
+        let only_street = |s: &Self| s.number.is_none() && s.place.is_none() && s.streets.len() == 1;
+        let joined = |s: &str| s.replace(' ', "");
+        let is_name = |s: &str| s.len() >= LONG && !s.bytes().any(|b| b.is_ascii_digit());
+        let one = |a: &Self, b: &Self| only_street(a) && b.number.is_some() && b.streets.iter().any(|y| is_name(&joined(y)) && alike(&joined(&a.streets[0]), &joined(y)));
+        one(self, o) || one(o, self)
+    }
+
     /// "Eastside Sampleton, family disturbance": a beat or a part of town, until somebody takes the call and gets the address.
     /// The map may have put a pin on something of that name, which says little.
     pub fn is_area(&self) -> bool {
@@ -246,6 +257,9 @@ mod tests {
         ] {
             assert_eq!(a.compare(&b), want, "{a:?} {b:?}");
         }
+        let (street, house) = (spot("", "Sampleton", ""), spot("1200", "Sample Ton Lane", ""));
+        assert!(street.on_its_street(&house) && house.on_its_street(&street) && !house.on_its_street(&house));
+        assert!(!spot("", "Oakmont", "").on_its_street(&house) && !spot("", "Sampleton", "Example Drive").on_its_street(&house) && !spot("", "1960", "").on_its_street(&spot("1200", "1960", "")));
         assert!(spot("531616", "Marigold", "").misheard(&spot("5316", "Tillery", "")), "the end of the number was said twice");
         assert!(!spot("531699", "Marigold", "").misheard(&spot("5316", "Tillery", "")) && !spot("53163", "Marigold", "").misheard(&spot("5316", "Tillery", "")));
         let at = |lat: f64| Spot { point: Some((lat, -77.0)), radius_m: 20.0, ..spot("100", "Main Street", "") };

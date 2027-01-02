@@ -28,6 +28,15 @@ pub(crate) fn called_off(text: &str) -> bool {
 }
 /// A unit talking about itself.
 static SELF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:show (?:me|us)|i'?m|i'll|we'?re|we'll|we have|we got|i have|i got|be advised we|put (?:me|us)|we are|i am|my location|our location)\b").expect("regex"));
+/// "701, put me out at 1200 Sample on fireworks": an officer who came upon it, or was sent by phone, and is there.
+pub(crate) fn puts_self_out(text: &str) -> bool {
+    out_at(text).is_some()
+}
+/// Where those words end.
+fn out_at(text: &str) -> Option<usize> {
+    static OUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:put|show|hold|mark) (?:me|us) (?:out|up)\b").expect("regex"));
+    OUT.find(text).map(|m| m.end()).filter(|_| types::find(text).first().is_some_and(|k| k.name == types::FIREWORKS))
+}
 /// A station being tried out is read like a call, address and engine included.
 static TRYOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\btest(?:ing)?,? (?:of )?(?:your|the|our) (?:station )?(?:alert\w*|operating|paging|notification) (?:system|equipment)\b").expect("regex"));
 static PRIORITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:priority|pri)[ -]?(one|two|three|four|1|2|3|4)\b|\b(echo|delta|charlie|bravo|alpha|omega)[ -](?:level|response)\b|\bcode[ -](three|3)\b").expect("regex"));
@@ -158,6 +167,10 @@ fn one(src: &str, req: &ExtractRequest) -> Extraction {
     let mut found = units::without_doors(&t, with_doors);
     // "5270 Hartford, Unit 204": the apartment, read as part of the address.
     found.retain(|f| !spots.iter().any(|s| s.mention.unit.is_some() && (s.from..s.to).contains(&f.from)));
+    // "701 Sampleton, put me out at ...": who and whom first, then the place.
+    if let Some(at) = out_at(src) {
+        spots.retain(|s| t.toks[s.from].start >= at);
+    }
     let kinds = types::find(types::sent_out(src));
     // On a fire or EMS channel "engine" calls aren't police work, so prefer a kind of the channel's own service.
     let own = |k: &&types::Kind| match req.service { Service::Ems | Service::Fire => matches!(k.service, Service::Ems | Service::Fire), Service::Police => true, _ => true };
@@ -183,7 +196,7 @@ fn one(src: &str, req: &ExtractRequest) -> Extraction {
     let point = spots.iter().any(|s| has_point(&s.mention) && !s.is_hospital);
     let is_tryout = TRYOUT.is_match(src) && kind.is_none_or(|k| [UNKNOWN.name, UNNAMED.name, LOCAL.name].contains(&k.name));
     let is_new = !is_tryout && !called_off(src) && (kind.is_some() && !talks_of_self && (point && (dispatcher || sends) || dispatcher && sends && (!spots.is_empty() || !found.is_empty()))
-        || dispatcher && req.tones && point && !talks_of_self);
+        || dispatcher && req.tones && point && !talks_of_self || dispatcher && puts_self_out(src));
     let mut units = status::assign(&t, &found, is_new, matches!(req.service, Service::Fire | Service::Ems));
     // The hospital a patient goes to isn't where the incident is.
     let leaving = units.iter().any(|u| matches!(u.status, Some(UnitStatus::Transporting | UnitStatus::AtHospital)));
@@ -194,8 +207,9 @@ fn one(src: &str, req: &ExtractRequest) -> Extraction {
         units.clear();
     }
     // A stop is called in by the officer who is already there.
-    if kind.is_some_and(|k| k.name == "Traffic stop") {
-        units = units.into_iter().map(|u| UnitMention { status: u.status.map(|s| if s == UnitStatus::Dispatched { UnitStatus::OnScene } else { s }), ..u }).collect();
+    let is_out = is_new && puts_self_out(src);
+    if is_out || kind.is_some_and(|k| k.name == "Traffic stop") {
+        units = units.into_iter().map(|u| UnitMention { status: if is_out { Some(UnitStatus::OnScene) } else { u.status.map(|s| if s == UnitStatus::Dispatched { UnitStatus::OnScene } else { s }) }, ..u }).collect();
     }
     join_place(&mut spots);
     let incident_status = status::incident(src).filter(|_| !is_new);

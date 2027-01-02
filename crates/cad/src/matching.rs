@@ -197,6 +197,8 @@ fn dispatch(c: &Connection, open: &[Open], f: &Facts, ex: &Extraction) -> Result
             Match::Different if same_kind && f.at - i.opened_at < SAME_NUMBER && f.spot.same_words(&o.memory.spot) && (shared || same_crew(c, f, i)?) => return Ok(Verdict::One(i.id)),
             // And 4409 on one channel is 4400 on the other, or the same number with the street heard wrong.
             Match::Near | Match::Different if akin && f.at - i.opened_at < SAME_NUMBER && (here == Match::Near || f.spot.same_number_around(&o.memory.spot)) && same_crew(c, f, i)? => return Ok(Verdict::One(i.id)),
+            // More engines asked for "the structure fire on Sampleton", which was sent out with its house number.
+            Match::Different | Match::Near | Match::Unknown if same_kind && kind == "fire" && f.at - i.opened_at < SAME_NUMBER && f.spot.on_its_street(&o.memory.spot) => return Ok(Verdict::One(i.id)),
             // The same crews to the same building: the flat was misheard once.
             Match::Different if same_kind && shared && f.at - i.opened_at < REREAD && f.spot.same_building(&o.memory.spot) => return Ok(Verdict::One(i.id)),
             // The crew's channel reads the building back, and another flat was heard.
